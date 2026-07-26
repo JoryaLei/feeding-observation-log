@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>宝宝辅食助手</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主要内容</a>
+
+    <div class="app-frame">
+      <header class="app-topbar">
+        <div class="brand-lockup">
+          <span class="brand-dot" role="img" aria-label="卡通西蓝花">🥦</span>
+          <div>
+            <strong>宝宝辅食助手</strong>
+            <span id="topbarSummary">填写宝宝档案后生成计划</span>
+          </div>
+        </div>
+
+        <nav class="desktop-nav" aria-label="主导航">
+          <button class="nav-item is-active" type="button" data-page="home">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1v-9.5Z" /></svg>
+            首页
+          </button>
+          <button class="nav-item" type="button" data-page="records">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3M17 3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /></svg>
+            喂养记录
+          </button>
+          <button class="nav-item" type="button" data-page="baby">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c4-2.3 7-5.6 7-9.8A7 7 0 0 0 12 4a7 7 0 0 0-7 7.2C5 15.4 8 18.7 12 21Z" /><path d="M9 11.2h.01M15 11.2h.01M9.5 15c1.4 1 3.6 1 5 0" /></svg>
+            我的宝宝
+          </button>
+          <button class="nav-item" type="button" data-page="discover">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7h14M7 12h10M9 17h6" /></svg>
+            发现
+          </button>
+        </nav>
+      </header>
+
+      <main id="main">
+        <section class="page-view is-active" id="page-home" data-page-panel="home" aria-labelledby="homeTitle">
+          <div class="page-heading compact-heading">
+            <div>
+              <p class="kicker">首页</p>
+              <h1 id="homeTitle">辅食周计划</h1>
+            </div>
+            <div class="status-cluster" aria-live="polite">
+              <span id="ageBadge">月龄待填写</span>
+              <span id="readinessBadge">准备度待评估</span>
+            </div>
+          </div>
+
+          <section class="board-panel" aria-label="每周辅食计划">
+            <div class="board-toolbar">
+              <div class="week-switcher">
+                <button class="icon-button" type="button" id="prevWeek" aria-label="上一周">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+                </button>
+                <div>
+                  <strong id="weekTitle">--</strong>
+                  <span id="weekSubtitle">按宝宝档案和准备度调整</span>
+                </div>
+                <button class="icon-button" type="button" id="nextWeek" aria-label="下一周">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+                </button>
+              </div>
+              <div class="toolbar-actions">
+                <button class="button-dark" type="button" id="addPlanMeal">添加一餐</button>
+              </div>
+            </div>
+            <section class="plan-rationale" id="planRationale" aria-live="polite"></section>
+            <div class="plan-adjustments is-hidden" id="planAdjustments" aria-live="polite"></div>
+            <div class="week-board" id="weeklyPlanBoard" aria-live="polite"></div>
+            <details class="guideline-notes">
+              <summary>计划参考依据与适用边界</summary>
+              <div class="guideline-grid">
+                <div><strong>中国营养学会《7~24月龄婴幼儿喂养指南》</strong><span>用于阶段性食物性状、回应式喂养和营养密度建议。</span></div>
+                <div><strong>国家卫健委《3岁以下婴幼儿健康养育照护指南》</strong><span>用于家庭喂养、继续母乳或配方奶和健康观察原则。</span></div>
+                <div><strong>AAP、ESPGHAN、美国《2020-2025 膳食指南》</strong><span>用于准备度、富铁食物、过敏原安全引入和辅食时机的专业边界。</span></div>
+              </div>
+              <p>连续 2-3 天观察是面向新手家庭的保守默认，用来减少同时变化的变量；它不是医疗诊断或所有宝宝必须遵循的硬规则。早产、过敏、吞咽问题或特殊医嘱应以专业人士建议为准。</p>
+              <button class="text-button" type="button" id="restoreWeekPlan">恢复这一周的推荐计划</button>
+            </details>
+          </section>
+
+          <section class="quick-entry" aria-labelledby="quickEntryTitle">
+            <div class="section-title-row">
+              <div>
+                <p class="kicker">记录入口</p>
+                <h2 id="quickEntryTitle">喂养记录</h2>
+              </div>
+              <span class="soft-hint">记录会同步到日历和计划建议</span>
+            </div>
+            <form class="quick-form" id="quickRecordForm">
+              <label>
+                日期
+                <input id="recordDate" name="recordDate" type="date" required />
+              </label>
+              <label>
+                时间
+                <input id="recordTime" name="recordTime" type="time" required />
+              </label>
+              <label>
+                食物类型
+                <input id="recordFoodType" name="recordFoodType" type="text" placeholder="例如：强化米粉、南瓜泥" required />
+              </label>
+              <label>
+                喂养量
+                <input id="recordAmount" name="recordAmount" type="text" placeholder="例如：2 小勺、半根软条" required />
+              </label>
+              <label>
+                接受度
+                <select id="recordAcceptance" name="recordAcceptance">
+                  <option>愿意尝试</option>
+                  <option>只尝了一点</option>
+                  <option>拒绝或哭闹</option>
+                  <option>暂缓，状态不好</option>
+                </select>
+              </label>
+              <label class="wide-field">
+                观察记录
+                <textarea id="recordNotes" name="recordNotes" rows="3" placeholder="皮疹、呕吐、便便、奶量、进食疲劳、呛咳等"></textarea>
+              </label>
+              <button class="button-dark" type="submit">保存记录</button>
+            </form>
+          </section>
+        </section>
+
+        <section class="page-view" id="page-records" data-page-panel="records" aria-labelledby="recordsTitle">
+          <div class="page-heading">
+            <div>
+              <p class="kicker">喂养记录</p>
+              <h1 id="recordsTitle">用日历看宝宝吃过什么。</h1>
+            </div>
+            <button class="button-dark" type="button" id="recordFromCalendar">新增记录</button>
+          </div>
+          <section class="calendar-panel">
+            <div class="calendar-head">
+              <button class="icon-button" type="button" id="prevMonth" aria-label="上个月">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+              </button>
+              <strong id="calendarTitle">--</strong>
+              <button class="icon-button" type="button" id="nextMonth" aria-label="下个月">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+              </button>
+            </div>
+            <div class="calendar-grid calendar-weekdays" aria-hidden="true">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+            </div>
+            <div class="calendar-grid" id="recordCalendar"></div>
+          </section>
+        </section>
+
+        <section class="page-view" id="page-baby" data-page-panel="baby" aria-labelledby="babyTitle">
+          <div class="page-heading">
+            <div>
+              <p class="kicker">我的宝宝</p>
+              <h1 id="babyTitle">档案和准备度决定计划怎么生成。</h1>
+            </div>
+            <span class="soft-hint">早产儿内容按选择展示</span>
+          </div>
+
+          <div class="two-column">
+            <section class="tool-card" aria-labelledby="profileTitle">
+              <div class="section-title-row">
+                <div>
+                  <p class="kicker">档案信息</p>
+                  <h2 id="profileTitle">宝宝档案</h2>
+                </div>
+                <button class="button-outline" type="button" id="profileEditButton">编辑档案</button>
+              </div>
+              <div class="profile-view" id="profileView" aria-live="polite"></div>
+              <form class="profile-form is-hidden" id="profileForm">
+                <label>
+                  宝宝昵称
+                  <input id="babyName" type="text" placeholder="例如：小满" />
+                </label>
+                <label>
+                  出生日期
+                  <input id="birthDate" type="date" required />
+                </label>
+                <label class="toggle-line">
+                  <input id="isPreterm" type="checkbox" />
+                  是早产儿
+                </label>
+                <label class="preterm-field">
+                  出生孕周
+                  <span class="gestation-inputs">
+                    <input id="gestationWeeks" type="number" min="24" max="42" placeholder="35" aria-label="出生孕周的周数" />
+                    <b>周 +</b>
+                    <input id="gestationDays" type="number" min="0" max="6" value="0" aria-label="出生孕周的天数" />
+                    <b>天</b>
+                  </span>
+                </label>
+                <label class="preterm-field">
+                  预产期
+                  <input id="dueDate" type="date" />
+                </label>
+                <label>
+                  喂养方式
+                  <select id="feedingMode">
+                    <option value="mixed">勺喂 + BLW 混合</option>
+                    <option value="spoon">先勺喂，少量手指食物观察</option>
+                    <option value="blw">BLW 为主</option>
+                  </select>
+                </label>
+                <label>
+                  过敏情况
+                  <select id="allergyStatus">
+                    <option>暂无已知过敏</option>
+                    <option>有湿疹或过敏风险</option>
+                    <option>已有明确过敏食物</option>
+                    <option>医生要求谨慎添加</option>
+                  </select>
+                </label>
+                <label>
+                  补剂喂养
+                  <select id="supplementStatus">
+                    <option>按医生建议补充</option>
+                    <option>补充铁剂</option>
+                    <option>补充维生素 D</option>
+                    <option>暂未补充/不确定</option>
+                  </select>
+                </label>
+                <label>
+                  母乳或配方奶
+                  <select id="milkType">
+                    <option>母乳为主</option>
+                    <option>配方奶为主</option>
+                    <option>混合喂养</option>
+                    <option>已逐步减少奶量</option>
+                  </select>
+                </label>
+                <div class="form-actions wide-field">
+                  <button class="button-outline" type="button" id="profileCancelButton">取消编辑</button>
+                  <button class="button-dark" type="submit">保存档案</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="tool-card" aria-labelledby="readinessTitle">
+              <div class="section-title-row">
+                <div>
+                  <p class="kicker">开始辅食准备度</p>
+                  <h2 id="readinessTitle">辅食准备评估</h2>
+                </div>
+                <div class="title-actions">
+                  <span class="result-pill" id="readinessResult">待评估</span>
+                  <button class="button-outline" type="button" id="assessmentEditButton">编辑评估</button>
+                </div>
+              </div>
+              <div class="assessment-view" id="assessmentView" aria-live="polite"></div>
+              <form class="assessment-form is-hidden" id="assessmentForm">
+                <fieldset class="check-stack">
+                  <legend>关键准备信号</legend>
+                  <label><input type="checkbox" class="ready-check" value="sit" /> 能较稳坐起，或在支撑下坐直</label>
+                  <label><input type="checkbox" class="ready-check" value="head" /> 头颈控制好，不容易前后晃</label>
+                  <label><input type="checkbox" class="ready-check" value="interest" /> 对食物感兴趣，会伸手或盯着看</label>
+                  <label><input type="checkbox" class="ready-check" value="swallow" /> 能把食物吞下，不是持续用舌头顶出</label>
+                  <label><input type="checkbox" class="ready-check" value="hand" /> 能把手或物品送到嘴边</label>
+                </fieldset>
+                <fieldset class="check-stack risk-stack">
+                  <legend>需要医生确认的情况</legend>
+                  <p class="fieldset-hint">请逐项确认，默认均为“不存在”。</p>
+                  <div class="risk-confirmation">
+                    <p>生长迟缓或体重增长明显担心</p>
+                    <label><input type="radio" name="risk-growth" value="none" checked />不存在</label><label><input type="radio" name="risk-growth" value="yes" />存在</label><label><input type="radio" name="risk-growth" value="unknown" />不确定</label>
+                  </div>
+                  <div class="risk-confirmation">
+                    <p>吞咽困难、反复呛咳或进食疲劳明显</p>
+                    <label><input type="radio" name="risk-swallow" value="none" checked />不存在</label><label><input type="radio" name="risk-swallow" value="yes" />存在</label><label><input type="radio" name="risk-swallow" value="unknown" />不确定</label>
+                  </div>
+                  <div class="risk-confirmation">
+                    <p>严重湿疹、已知过敏或强过敏家族史</p>
+                    <label><input type="radio" name="risk-eczema" value="none" checked />不存在</label><label><input type="radio" name="risk-eczema" value="yes" />存在</label><label><input type="radio" name="risk-eczema" value="unknown" />不确定</label>
+                  </div>
+                  <div class="risk-confirmation">
+                    <p>胃肠手术史、住院特殊医嘱或医生特别交代</p>
+                    <label><input type="radio" name="risk-medical" value="none" checked />不存在</label><label><input type="radio" name="risk-medical" value="yes" />存在</label><label><input type="radio" name="risk-medical" value="unknown" />不确定</label>
+                  </div>
+                </fieldset>
+                <div class="form-actions">
+                  <button class="button-outline" type="button" id="assessmentCancelButton">取消编辑</button>
+                  <button class="button-dark" type="submit">保存评估</button>
+                </div>
+              </form>
+              <p class="decision-copy" id="decisionText"></p>
+            </section>
+          </div>
+        </section>
+
+        <section class="page-view" id="page-discover" data-page-panel="discover" aria-labelledby="discoverTitle">
+          <div class="page-heading">
+            <div>
+              <p class="kicker">发现</p>
+              <h1 id="discoverTitle">按宝宝阶段找食谱和食物信息。</h1>
+            </div>
+            <span class="soft-hint" id="discoverHint">当前按实际月龄推荐</span>
+          </div>
+          <div class="discover-grid">
+            <section class="sticky-note yellow preterm-only" aria-labelledby="pretermNutritionTitle">
+              <p class="kicker">早产儿营养提醒</p>
+              <h2 id="pretermNutritionTitle">铁、维生素 D 和生长曲线要持续关注。</h2>
+              <p>补剂剂量、复查频率和是否需要营养强化，请按儿科医生或营养师建议执行。</p>
+            </section>
+            <section class="sticky-note teal" aria-labelledby="recipesTitle">
+              <p class="kicker">对应月龄食谱</p>
+              <h2 id="recipesTitle">本阶段可以从软烂、单一、少量开始。</h2>
+              <div class="recipe-list" id="recipeList"></div>
+            </section>
+            <section class="sticky-note coral" aria-labelledby="foodsTitle">
+              <p class="kicker">食物营养介绍</p>
+              <h2 id="foodsTitle">优先认识常见食物的营养和形态风险。</h2>
+              <div class="food-list" id="foodList"></div>
+            </section>
+          </div>
+        </section>
+      </main>
+
+      <footer class="medical-note">
+        <strong>不是医疗诊断。</strong>
+        这里提供喂养教育和计划辅助；如有早产、过敏、吞咽、发育或医生医嘱相关问题，请以专业建议为准。
+      </footer>
+    </div>
+
+    <nav class="mobile-tabbar" aria-label="移动端主导航">
+      <button class="nav-item is-active" type="button" data-page="home">首页</button>
+      <button class="nav-item" type="button" data-page="records">记录</button>
+      <button class="nav-item" type="button" data-page="baby">宝宝</button>
+      <button class="nav-item" type="button" data-page="discover">发现</button>
+    </nav>
+
+    <dialog class="meal-dialog" id="mealDialog">
+      <form method="dialog">
+        <div class="dialog-head">
+          <div><p class="kicker">单餐详情</p><h2 id="mealDialogTitle">--</h2></div>
+          <button class="icon-button" value="close" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+        </div>
+        <div id="mealDialogBody" class="meal-detail"></div>
+      </form>
+    </dialog>
+
+    <dialog class="record-dialog" id="recordDialog">
+      <form class="quick-form" id="calendarRecordForm">
+        <div class="dialog-head dialog-wide">
+          <div><p class="kicker">喂养记录</p><h2>新增记录</h2></div>
+          <button class="icon-button" type="button" id="closeRecordDialog" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+        </div>
+        <label>日期<input name="recordDate" type="date" required /></label>
+        <label>时间<input name="recordTime" type="time" required /></label>
+        <label>食物类型<input name="recordFoodType" type="text" placeholder="例如：强化米粉、南瓜泥" required /></label>
+        <label>喂养量<input name="recordAmount" type="text" placeholder="例如：2 小勺、半根软条" required /></label>
+        <label>接受度<select name="recordAcceptance"><option>愿意尝试</option><option>只尝了一点</option><option>拒绝或哭闹</option><option>暂缓，状态不好</option></select></label>
+        <label class="wide-field">观察记录<textarea name="recordNotes" rows="3" placeholder="皮疹、呕吐、便便、奶量、进食疲劳、呛咳等"></textarea></label>
+        <div class="dialog-actions dialog-wide"><button class="button-outline" type="button" id="cancelRecordDialog">取消</button><button class="button-dark" type="submit">保存记录</button></div>
+      </form>
+    </dialog>
+
+    <dialog class="plan-dialog" id="planDialog">
+      <form id="planEditForm">
+        <div class="dialog-head">
+          <div><p class="kicker">辅食周计划</p><h2 id="planDialogTitle">编辑一餐</h2></div>
+          <button class="icon-button" type="button" id="closePlanDialog" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+        </div>
+        <input id="planItemId" type="hidden" />
+        <div class="plan-edit-grid">
+          <label>日期<input id="planDate" type="date" required /></label>
+          <label>食物类型<input id="planFood" type="text" required /></label>
+          <label>食材及用量<input id="planIngredients" type="text" required /></label>
+          <label>液体或水量<input id="planLiquid" type="text" required /></label>
+          <label>烹饪温度<input id="planCookingTemp" type="text" required /></label>
+          <label>上桌温度<input id="planServeTemp" type="text" required /></label>
+          <label>浓稠度<input id="planConsistency" type="text" required /></label>
+          <label>喂养量<input id="planAmount" type="text" required /></label>
+          <label class="dialog-wide">这样安排的原因<input id="planReason" type="text" required /></label>
+          <label class="dialog-wide">制作步骤<textarea id="planSteps" rows="4" required></textarea></label>
+          <label class="dialog-wide">BLW 形态<input id="planBlw" type="text" required /></label>
+          <label class="dialog-wide">观察重点<input id="planObserve" type="text" required /></label>
+        </div>
+        <p class="dialog-hint">商业米粉和配方奶请按包装说明冲调，不在此处调整其浓度。</p>
+        <div class="dialog-actions"><button class="button-outline" type="button" id="cancelPlanEdit">取消</button><button class="button-dark" type="submit">保存计划</button></div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js"></script>
+  </body>
+</html>
