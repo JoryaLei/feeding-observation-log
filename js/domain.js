@@ -1,0 +1,130 @@
+export const FOOD_FORMS = ["糊状", "泥状", "碎末/颗粒", "条状/块状手指食物", "饼状", "其他"];
+export const FEEDING_METHODS = ["成人勺喂", "宝宝自己勺吃", "手抓吃", "其他"];
+export const PREFERENCE_LEVELS = ["很喜欢", "喜欢", "一般", "犹豫", "拒绝"];
+
+const foodCollator = new Intl.Collator("zh-CN");
+
+function formatDate(now) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatTime(now) {
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
+
+export function normalizeFoodName(value) {
+  return String(value ?? "").replace(/\s+/gu, "").trim();
+}
+
+export function createMealDraft(now, recentByFood) {
+  const recentFoods = recentByFood instanceof Map ? recentByFood : new Map();
+  const foodName = "";
+  const hasBeenRecorded = recentFoods.has(normalizeFoodName(foodName));
+
+  return {
+    date: formatDate(now),
+    mealTime: formatTime(now),
+    title: "",
+    notes: "",
+    entries: [{
+      foodName,
+      amount: "",
+      form: "",
+      method: "",
+      preference: "",
+      isSmooth: null,
+      isNewSuggestion: !hasBeenRecorded,
+      observeIndividually: !hasBeenRecorded,
+      notes: ""
+    }],
+    milkFeed: null
+  };
+}
+
+export function defaultMealTitle(entries) {
+  return (entries ?? [])
+    .map((entry) => normalizeFoodName(entry.foodName))
+    .filter(Boolean)
+    .join(" + ");
+}
+
+export function validateMealDraft(draft) {
+  const fieldErrors = {};
+  const entries = Array.isArray(draft?.entries) ? draft.entries : [];
+
+  if (entries.length === 0) {
+    fieldErrors.entries = "请至少添加一种食材";
+  }
+
+  entries.forEach((entry, index) => {
+    if (!normalizeFoodName(entry?.foodName)) {
+      fieldErrors[`entries.${index}.foodName`] = "请填写食材名称";
+    }
+    if (String(entry?.amount ?? "").trim() === "") {
+      fieldErrors[`entries.${index}.amount`] = "请填写进食量";
+    }
+  });
+
+  const milkFeed = draft?.milkFeed;
+  if (milkFeed) {
+    const offered = milkFeed.offeredMl;
+    const consumed = milkFeed.consumedMl;
+    if (offered !== "" && offered != null && (!Number.isFinite(Number(offered)) || Number(offered) < 0)) {
+      fieldErrors["milkFeed.offeredMl"] = "提供量必须是非负数";
+    }
+    if (consumed !== "" && consumed != null && (!Number.isFinite(Number(consumed)) || Number(consumed) < 0)) {
+      fieldErrors["milkFeed.consumedMl"] = "摄入量必须是非负数";
+    }
+    if (offered !== "" && offered != null && consumed !== "" && consumed != null && Number.isFinite(Number(offered)) && Number.isFinite(Number(consumed)) && Number(consumed) > Number(offered)) {
+      fieldErrors["milkFeed.consumedMl"] = "摄入量不能大于提供量";
+    }
+  }
+
+  return { valid: Object.keys(fieldErrors).length === 0, fieldErrors };
+}
+
+export function summarizeFood(food, entries) {
+  const matchingEntries = (entries ?? [])
+    .filter((entry) => entry.foodId === food?.id || normalizeFoodName(entry.foodName) === normalizeFoodName(food?.name ?? food?.foodName))
+    .slice()
+    .sort((left, right) => String(right.date ?? "").localeCompare(String(left.date ?? "")) || String(right.mealTime ?? "").localeCompare(String(left.mealTime ?? "")));
+
+  return {
+    ...food,
+    entries: matchingEntries,
+    count: matchingEntries.length,
+    lastEntry: matchingEntries[0] ?? null
+  };
+}
+
+export function groupMealsForCalendar(meals, monthCursor) {
+  const grouped = new Map();
+  for (const meal of meals ?? []) {
+    if (!String(meal.date ?? "").startsWith(monthCursor)) continue;
+    const day = grouped.get(meal.date) ?? { visible: [], remainingCount: 0 };
+    day.visible.push(meal);
+    grouped.set(meal.date, day);
+  }
+
+  for (const day of grouped.values()) {
+    day.visible.sort((left, right) => String(left.mealTime ?? "").localeCompare(String(right.mealTime ?? ""), "zh-CN") || foodCollator.compare(String(left.title ?? ""), String(right.title ?? "")));
+    day.remainingCount = Math.max(0, day.visible.length - 2);
+    day.visible = day.visible.slice(0, 2);
+  }
+  return grouped;
+}
+
+export function createConflictCopy(localMeal, remoteMeal) {
+  return {
+    ...localMeal,
+    id: undefined,
+    sourceMealId: localMeal.id,
+    sourceVersion: localMeal.version,
+    remoteVersion: remoteMeal.version,
+    title: `${localMeal.title || "未命名餐食"}（冲突副本）`,
+    conflictWith: remoteMeal.id
+  };
+}
