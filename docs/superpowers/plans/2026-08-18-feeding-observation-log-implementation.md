@@ -278,6 +278,9 @@ Expected: the bundle is queryable after closing and reopening the fake database;
 Add exactly these ignores:
 
 ```gitignore
+node_modules/
+test-results/
+playwright-report/
 .superpowers/
 ```
 
