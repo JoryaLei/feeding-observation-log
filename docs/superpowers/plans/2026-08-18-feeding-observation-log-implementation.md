@@ -44,7 +44,7 @@
 | `js/domain.js` | 纯数据模型、输入校验、餐食名称、食材汇总、日历分组和冲突副本生成。 |
 | `js/local-db.js` | IndexedDB schema、业务实体读写、原子餐食保存、待同步队列和本地设置。 |
 | `js/sync-queue.js` | 纯同步队列合并、账户切换判定、远端版本合并与冲突检测。 |
-| `js/supabase-sync.js` | Auth、RPC 调用、拉取增量、推送队列、同步状态与重试。 |
+| `js/supabase-sync.js` | Auth、RPC 调用、账户范围全量对账、推送队列、同步状态与重试。 |
 | `runtime-config.js` | 已跟踪的安全空配置；值为空时应用保持仅本机记录模式，发布时由部署目标注入公开 Supabase 配置。 |
 | `supabase/migrations/20260818_feeding_observation.sql` | 表、约束、索引、RLS policy 和版本化同步 RPC。 |
 | `tests/unit/domain.test.mjs` | 纯领域规则及展示分组单元测试。 |
@@ -303,7 +303,7 @@ git commit -m "feat: add offline observation storage"
 
 **Interfaces:**
 - Consumes: client-generated UUIDs, `mealBundle` fields, and `expectedVersion` from queued operations.
-- Produces: `public.foods`, `public.meals`, `public.food_entries`, `public.milk_feeds`, `public.apply_meal_sync(...)`, `public.apply_food_sync(...)`, `public.pull_changes(...)`, `public.delete_my_cloud_data()`, and account-isolated RLS policies.
+- Produces: `public.foods`, `public.meals`, `public.food_entries`, `public.milk_feeds`, `public.apply_meal_sync(...)`, `public.apply_food_sync(...)`, `public.pull_all_changes()`, `public.delete_my_cloud_data()`, and account-isolated RLS policies.
 
 - [ ] **Step 1: Add failing queue assertions for RPC responses**
 
@@ -324,7 +324,7 @@ Include these constraints and indexes:
 
 ```sql
 alter table public.foods add constraint foods_user_normalized_name_key unique (user_id, normalized_name);
-alter table public.milk_feeds add constraint milk_feeds_nonnegative check (offered_ml >= 0 and consumed_ml >= 0 and consumed_ml <= offered_ml);
+alter table public.milk_feeds add constraint milk_feeds_nonnegative check (isfinite(offered_ml) and isfinite(consumed_ml) and offered_ml >= 0 and consumed_ml >= 0 and consumed_ml <= offered_ml);
 create index meals_user_date_idx on public.meals (user_id, meal_date, meal_time);
 create index food_entries_user_food_idx on public.food_entries (user_id, food_id);
 create index food_entries_meal_idx on public.food_entries (meal_id);
@@ -336,7 +336,7 @@ Use a composite foreign key `(meal_id, user_id) references public.meals(id, user
 
 - [ ] **Step 3: Enforce RLS in the database, not only in client queries**
 
-Enable and force RLS on all four user tables. Use an authenticated all-operations policy with the cached expression `(select auth.uid()) = user_id`, then verify no `anon` policy is created:
+Enable and force RLS on all four user tables. Use an authenticated all-operations policy with the cached expression `(select auth.uid()) = user_id`, then verify no `anon` policy is created. The policies protect security-definer RPC execution, but browser clients must not receive raw-table write grants: revoke `INSERT`, `UPDATE`, and `DELETE` on all four tables from `authenticated`; grant only `SELECT` and explicit `EXECUTE` permission on the four sync/deletion RPCs.
 
 ```sql
 alter table public.meals enable row level security;
@@ -353,7 +353,7 @@ Repeat the policy for `foods`, `food_entries`, and `milk_feeds`. Do not expose a
 
 Implement `apply_meal_sync(p_meal jsonb, p_entries jsonb, p_milk_feed jsonb, p_expected_version bigint)` as `security definer`, `set search_path = ''`, use fully qualified `public.*` references, and reject calls without `auth.uid()`. On create, insert only when the meal ID is absent for the account and return `{"status":"applied","version":1}`. On update or soft delete, use `where id = ... and user_id = auth.uid() and version = p_expected_version`; increment version in that same statement. If no row changes, return `{"status":"conflict","remote": ...}` with the current complete meal snapshot. Mark removed entry/milk IDs as soft-deleted inside the same function; do not hard-delete history during synchronization.
 
-Implement `apply_food_sync(p_food jsonb, p_expected_version bigint)` with the same ownership and exact-version behavior. Add a companion `pull_changes(p_since timestamptz)` RPC that returns the user's changed meals, entries, milk feeds and foods, including soft-deleted rows, ordered by `updated_at, id`. Add `delete_my_cloud_data()` as a `security definer` function with `set search_path = ''`; it rejects anonymous calls and deletes only rows where `user_id = auth.uid()`, relying on indexed foreign keys and cascades to remove associated children. It must not accept a user ID parameter.
+Implement `apply_food_sync(p_food jsonb, p_expected_version bigint)` with the same ownership and exact-version behavior. Add a companion `pull_all_changes()` RPC that returns the current account's full meals, entries, milk feeds and foods, including soft-deleted rows. The client reconciles these records by stable `{id, version}` rather than a timestamp cursor, so concurrent writes and tombstones cannot be skipped. Add `delete_my_cloud_data()` as a `security definer` function with `set search_path = ''`; it rejects anonymous calls and deletes only rows where `user_id = auth.uid()`, relying on indexed foreign keys and cascades to remove associated children. It must not accept a user ID parameter.
 
 - [ ] **Step 5: Configure and verify the remote project manually**
 
@@ -400,7 +400,7 @@ Load the committed `runtime-config.js` before the module app script. In `js/supa
 
 - [ ] **Step 3: Push local operations then pull remote changes**
 
-For each queued meal operation, call `apply_meal_sync` with its last known version. For each food flag change, call `apply_food_sync`. After successfully flushing the queue, call `pull_changes(lastSuccessfulSyncAt)`, apply remote entities in one IndexedDB transaction, update the watermark only after that transaction commits, then call `onDataChange()` once. A retry uses exponential delays of 1 s, 5 s, and 30 s, then leaves a visible retry action; no background retry silently discards a queue item.
+For each queued meal operation, call `apply_meal_sync` with its last known version. For each food flag change, call `apply_food_sync`. After successfully flushing the queue, call `pull_all_changes()`, reconcile all remote entities in one IndexedDB transaction by stable `{id, version}`, then call `onDataChange()` once. Do not use a timestamp watermark or cursor. A retry uses exponential delays of 1 s, 5 s, and 30 s, then leaves a visible retry action; no background retry silently discards a queue item.
 
 - [ ] **Step 4: Resolve concurrent meals explicitly**
 
