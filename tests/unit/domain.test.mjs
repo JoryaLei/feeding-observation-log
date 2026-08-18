@@ -2,13 +2,41 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createMealDraft, defaultMealTitle, normalizeFoodName,
-  validateMealDraft, groupMealsForCalendar, createConflictCopy
+  validateMealDraft, groupMealsForCalendar, createConflictCopy, selectFoodForEntry
 } from "../../js/domain.js";
 
 test("first food gets default new-food observation flags", () => {
   const draft = createMealDraft(new Date("2026-08-18T09:10:00"), new Map());
   assert.equal(draft.entries[0].isNewSuggestion, true);
   assert.equal(draft.entries[0].observeIndividually, true);
+});
+
+test("selecting an existing food restores its recorded form and method", () => {
+  const entry = selectFoodForEntry(
+    { foodName: "", form: "", method: "" },
+    "  西 兰 花 ",
+    new Map([["西兰花", { foodName: "西兰花", lastEntry: { form: "碎末/颗粒", method: "手抓吃" } }]])
+  );
+  assert.deepEqual(entry, {
+    foodName: "西兰花",
+    normalizedFoodName: "西兰花",
+    form: "碎末/颗粒",
+    method: "手抓吃",
+    isNewSuggestion: false,
+    observeIndividually: false
+  });
+});
+
+test("selecting a new food enables individual observation without history defaults", () => {
+  const entry = selectFoodForEntry({ foodName: "", form: "泥状", method: "成人勺喂" }, "南 瓜", new Map());
+  assert.deepEqual(entry, {
+    foodName: "南瓜",
+    normalizedFoodName: "南瓜",
+    form: "",
+    method: "",
+    isNewSuggestion: true,
+    observeIndividually: true
+  });
 });
 
 test("default title follows the entered food order", () => {

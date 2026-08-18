@@ -19,10 +19,25 @@ export function normalizeFoodName(value) {
   return String(value ?? "").replace(/\s+/gu, "").trim();
 }
 
+export function selectFoodForEntry(entry, selectedFoodName, recentByFood) {
+  const normalizedFoodName = normalizeFoodName(selectedFoodName);
+  const recentFood = recentByFood instanceof Map ? recentByFood.get(normalizedFoodName) : null;
+  const recentEntry = recentFood?.lastEntry ?? recentFood;
+  const displayFoodName = recentFood?.foodName ?? recentFood?.name ?? normalizedFoodName;
+
+  return {
+    ...entry,
+    foodName: displayFoodName,
+    normalizedFoodName,
+    form: recentEntry?.form ?? "",
+    method: recentEntry?.method ?? "",
+    isNewSuggestion: !recentFood,
+    observeIndividually: !recentFood
+  };
+}
+
 export function createMealDraft(now, recentByFood) {
-  const recentFoods = recentByFood instanceof Map ? recentByFood : new Map();
   const foodName = "";
-  const hasBeenRecorded = recentFoods.has(normalizeFoodName(foodName));
 
   return {
     date: formatDate(now),
@@ -36,8 +51,8 @@ export function createMealDraft(now, recentByFood) {
       method: "",
       preference: "",
       isSmooth: null,
-      isNewSuggestion: !hasBeenRecorded,
-      observeIndividually: !hasBeenRecorded,
+      isNewSuggestion: true,
+      observeIndividually: true,
       notes: ""
     }],
     milkFeed: null
