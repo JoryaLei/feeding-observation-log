@@ -54,3 +54,13 @@ export function canSwitchAccount({ activeAccountId, nextAccountId, pendingOperat
     ? { allowed: false, reason: "pending_operations" }
     : { allowed: true };
 }
+
+export function normalizeSyncResponse(response) {
+  if (response?.status === "applied") {
+    return { kind: "applied", version: response.version };
+  }
+  if (response?.status === "conflict") {
+    return { kind: "conflict", remote: response.remote ?? null };
+  }
+  return { kind: "error", error: response?.error ?? "invalid_response" };
+}

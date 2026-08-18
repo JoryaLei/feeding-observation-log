@@ -1,0 +1,4 @@
+window.FEEDING_RUNTIME_CONFIG = {
+  SUPABASE_URL: "",
+  SUPABASE_ANON_KEY: ""
+};
