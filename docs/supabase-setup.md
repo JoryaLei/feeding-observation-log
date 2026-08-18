@@ -41,10 +41,17 @@ where schemaname = 'public'
   and tablename in ('foods', 'meals', 'food_entries', 'milk_feeds')
 order by tablename, policyname;
 
+select table_name, privilege_type
+from information_schema.role_table_grants
+where table_schema = 'public'
+  and grantee = 'authenticated'
+  and table_name in ('foods', 'meals', 'food_entries', 'milk_feeds')
+order by table_name, privilege_type;
+
 select proname, prosecdef, proconfig, pg_get_function_identity_arguments(oid) as arguments
 from pg_proc
 where pronamespace = 'public'::regnamespace
-  and proname in ('apply_meal_sync', 'apply_food_sync', 'pull_changes', 'delete_my_cloud_data')
+  and proname in ('apply_meal_sync', 'apply_food_sync', 'pull_all_changes', 'delete_my_cloud_data')
 order by proname;
 ```
 
@@ -52,6 +59,7 @@ Expected results:
 
 - all four `rowsecurity` and `force_rowsecurity` values are `true`;
 - exactly one `authenticated` all-operations owner policy exists per table and no `anon` policy exists;
+- `authenticated` has only `SELECT` on the four raw tables; it has no raw `INSERT`, `UPDATE`, or `DELETE` privilege;
 - all four RPCs are security-definer functions and their `proconfig` includes `search_path=""`;
 - `delete_my_cloud_data` has no arguments.
 
@@ -105,7 +113,7 @@ Confirm both RPC responses are `{ status: "applied", version: 1 }`. Then, as acc
 await supabase.from("meals").select("id,user_id,title,version").eq("id", B_MEAL_ID);
 // Expected: data is [], with no B fields disclosed.
 
-// INSERT: the server must reject a forged B owner.
+// INSERT: raw-table writes are not granted to browser clients.
 await supabase.from("meals").insert({
   id: crypto.randomUUID(),
   user_id: B_USER_ID,
@@ -113,11 +121,11 @@ await supabase.from("meals").insert({
   meal_time: "10:00",
   title: "forged owner"
 });
-// Expected: an RLS policy error and no row created.
+// Expected: a permission error and no row created.
 
-// UPDATE: RLS must update zero rows, never B's row.
+// UPDATE: raw-table writes are not granted to browser clients.
 await supabase.from("meals").update({ title: "A attempted overwrite" }).eq("id", B_MEAL_ID).select();
-// Expected: data is []. Re-select as B and confirm title is still "B 原始标题".
+// Expected: a permission error. Re-select as B and confirm title is still "B 原始标题".
 
 // RPC: accountId is ignored and exact-version lookup remains account-scoped.
 await supabase.rpc("apply_meal_sync", {
@@ -153,8 +161,9 @@ await supabase.rpc("apply_meal_sync", {
 });
 // Expected: a foreign-key error and transaction rollback; no A meal is retained.
 
-await supabase.rpc("pull_changes", { p_since: "1970-01-01T00:00:00Z" });
-// Expected: every returned accountId equals account A's session.user.id; B_MEAL_ID is absent.
+await supabase.rpc("pull_all_changes");
+// Expected: the full A-owned state, including tombstones. Every returned accountId
+// equals account A's session.user.id, and B_MEAL_ID is absent.
 ```
 
 Finally, create one disposable A-owned meal, invoke `delete_my_cloud_data()` as account A, and verify only A-owned rows and their cascaded children disappear. Re-select `B_MEAL_ID` as account B and confirm it still exists. The delete RPC takes no user ID argument and must never be tested against production data.

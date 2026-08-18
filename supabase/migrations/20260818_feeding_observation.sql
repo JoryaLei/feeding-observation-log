@@ -86,7 +86,13 @@ create table public.milk_feeds (
 
 alter table public.milk_feeds
   add constraint milk_feeds_nonnegative
-  check (offered_ml >= 0 and consumed_ml >= 0 and consumed_ml <= offered_ml);
+  check (
+    isfinite(offered_ml)
+    and isfinite(consumed_ml)
+    and offered_ml >= 0
+    and consumed_ml >= 0
+    and consumed_ml <= offered_ml
+  );
 
 create index meals_user_date_idx on public.meals (user_id, meal_date, meal_time);
 create index food_entries_user_food_idx on public.food_entries (user_id, food_id);
@@ -132,7 +138,7 @@ create policy "milk feeds are private to their owner" on public.milk_feeds
 
 revoke all on public.foods, public.meals, public.food_entries, public.milk_feeds from anon;
 revoke all on public.foods, public.meals, public.food_entries, public.milk_feeds from authenticated;
-grant select, insert, update on public.foods, public.meals, public.food_entries, public.milk_feeds to authenticated;
+grant select on public.foods, public.meals, public.food_entries, public.milk_feeds to authenticated;
 
 create or replace function public.apply_meal_sync(
   p_meal jsonb,
@@ -506,7 +512,7 @@ begin
 end;
 $$;
 
-create or replace function public.pull_changes(p_since timestamptz default 'epoch'::timestamptz)
+create or replace function public.pull_all_changes()
 returns jsonb
 language plpgsql
 security definer
@@ -530,7 +536,7 @@ begin
         'version', m.version, 'deletedAt', m.deleted_at
       ) order by m.updated_at, m.id)
       from public.meals m
-      where m.user_id = v_user_id and m.updated_at > coalesce(p_since, 'epoch'::timestamptz)
+      where m.user_id = v_user_id
     ), '[]'::jsonb),
     'entries', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -542,7 +548,7 @@ begin
         'updatedAt', e.updated_at, 'version', e.version, 'deletedAt', e.deleted_at
       ) order by e.updated_at, e.id)
       from public.food_entries e
-      where e.user_id = v_user_id and e.updated_at > coalesce(p_since, 'epoch'::timestamptz)
+      where e.user_id = v_user_id
     ), '[]'::jsonb),
     'milkFeeds', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -552,7 +558,7 @@ begin
         'updatedAt', f.updated_at, 'version', f.version, 'deletedAt', f.deleted_at
       ) order by f.updated_at, f.id)
       from public.milk_feeds f
-      where f.user_id = v_user_id and f.updated_at > coalesce(p_since, 'epoch'::timestamptz)
+      where f.user_id = v_user_id
     ), '[]'::jsonb),
     'foods', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -564,7 +570,7 @@ begin
         'version', f.version, 'deletedAt', f.deleted_at
       ) order by f.updated_at, f.id)
       from public.foods f
-      where f.user_id = v_user_id and f.updated_at > coalesce(p_since, 'epoch'::timestamptz)
+      where f.user_id = v_user_id
     ), '[]'::jsonb)
   );
 end;
@@ -601,10 +607,10 @@ $$;
 
 revoke all on function public.apply_meal_sync(jsonb, jsonb, jsonb, bigint) from public, anon;
 revoke all on function public.apply_food_sync(jsonb, bigint) from public, anon;
-revoke all on function public.pull_changes(timestamptz) from public, anon;
+revoke all on function public.pull_all_changes() from public, anon;
 revoke all on function public.delete_my_cloud_data() from public, anon;
 
 grant execute on function public.apply_meal_sync(jsonb, jsonb, jsonb, bigint) to authenticated;
 grant execute on function public.apply_food_sync(jsonb, bigint) to authenticated;
-grant execute on function public.pull_changes(timestamptz) to authenticated;
+grant execute on function public.pull_all_changes() to authenticated;
 grant execute on function public.delete_my_cloud_data() to authenticated;
