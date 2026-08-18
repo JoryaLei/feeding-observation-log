@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import {
+  clearObservationDbForTest,
+  hasPendingOperationsForOtherAccount,
+  listFoodSummaries,
+  listMealsByDateRange,
+  listPendingOperations,
+  openObservationDb,
+  saveMealBundle,
+  setFoodFlags
+} from "../../js/local-db.js";
+
+async function freshDb() {
+  globalThis.indexedDB = new IDBFactory();
+  globalThis.IDBKeyRange = IDBKeyRange;
+  return openObservationDb();
+}
+
+function mealBundle(title = "南瓜") {
+  return {
+    meal: { id: "meal-1", accountId: "local", date: "2026-08-18", mealTime: "09:10", title, version: 1 },
+    entries: [{ id: "entry-1", accountId: "wrong-account", mealId: "meal-1", foodId: "food-1", foodName: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢", isSmooth: true }],
+    milkFeed: { id: "milk-1", accountId: "wrong-account", mealId: "meal-1", feedTime: "10:00", offeredMl: 150, consumedMl: 120 }
+  };
+}
+
+test("saving one meal bundle persists entries, milk and one queued operation atomically", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+
+  assert.equal((await listMealsByDateRange(db, "2026-08-18", "2026-08-18")).length, 1);
+  assert.equal((await listPendingOperations(db, "local")).length, 1);
+  const childTransaction = db.transaction(["foodEntries", "milkFeeds"], "readonly");
+  const [entry] = await new Promise((resolve, reject) => {
+    const request = childTransaction.objectStore("foodEntries").getAll();
+    request.addEventListener("success", () => resolve(request.result), { once: true });
+    request.addEventListener("error", () => reject(request.error), { once: true });
+  });
+  const [milkFeed] = await new Promise((resolve, reject) => {
+    const request = childTransaction.objectStore("milkFeeds").getAll();
+    request.addEventListener("success", () => resolve(request.result), { once: true });
+    request.addEventListener("error", () => reject(request.error), { once: true });
+  });
+  assert.equal(entry.accountId, "local");
+  assert.equal(milkFeed.accountId, "local");
+
+  db.close();
+  const reopened = await openObservationDb();
+  const [meal] = await listMealsByDateRange(reopened, "2026-08-18", "2026-08-18");
+  assert.equal(meal.id, "meal-1");
+  assert.equal((await listPendingOperations(reopened, "local")).length, 1);
+  reopened.close();
+});
+
+test("an update coalesces into the newest pending create for the meal", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+  await saveMealBundle(db, mealBundle("南瓜 + 米糊"));
+
+  const operations = await listPendingOperations(db, "local");
+  assert.equal(operations.length, 1);
+  assert.equal(operations[0].kind, "create");
+  assert.equal(operations[0].payload.meal.title, "南瓜 + 米糊");
+  db.close();
+});
+
+test("food summaries derive history and food flags create a food operation", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+
+  const [beforeFlags] = await listFoodSummaries(db);
+  assert.equal(beforeFlags.id, "food-1");
+  assert.equal(beforeFlags.accountId, "local");
+  assert.equal(beforeFlags.name, "南瓜");
+  assert.equal(beforeFlags.normalizedName, "南瓜");
+  assert.equal(beforeFlags.count, 1);
+  assert.equal(beforeFlags.lastEntry.id, "entry-1");
+  assert.equal(beforeFlags.lastEntry.date, "2026-08-18");
+  assert.equal(beforeFlags.lastEntry.mealTime, "09:10");
+
+  await setFoodFlags(db, "food-1", { needsObservation: true, isNew: false });
+  const [summary] = await listFoodSummaries(db);
+  assert.equal(summary.needsObservation, true);
+  assert.equal(summary.isNew, false);
+  assert.equal((await listPendingOperations(db, "local")).length, 2);
+  db.close();
+});
+
+test("pending operations belonging to a different account are detected", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+  assert.equal(await hasPendingOperationsForOtherAccount(db, "account-1"), true);
+  assert.equal(await hasPendingOperationsForOtherAccount(db, "local"), false);
+  db.close();
+});
+
+test.after(async () => {
+  await clearObservationDbForTest();
+});
