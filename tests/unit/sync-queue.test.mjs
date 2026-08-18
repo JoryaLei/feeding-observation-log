@@ -10,7 +10,8 @@ import { createSyncService } from "../../js/supabase-sync.js";
 import {
   listPendingOperations,
   openObservationDb,
-  saveMealBundle
+  saveMealBundle,
+  setFoodFlags
 } from "../../js/local-db.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
@@ -31,12 +32,12 @@ function bundle(id, title, version = 0, owner = accountId) {
   };
 }
 
-function createClient(responses) {
+function createClient(responses, sessionAccountId = accountId) {
   const calls = [];
   return {
     calls,
     auth: {
-      getSession: async () => ({ data: { session: { user: { id: accountId } } }, error: null }),
+      getSession: async () => ({ data: { session: sessionAccountId ? { user: { id: sessionAccountId } } : null }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } })
     },
     rpc: async (name, args) => {
@@ -178,6 +179,41 @@ test("a new food syncs before the meal that references it", async () => {
   await service.syncNow();
   assert.deepEqual(client.calls.map((call) => call.name), ["apply_food_sync", "apply_meal_sync", "pull_all_changes"]);
   assert.equal(client.calls[1].args.p_entries[0].foodId, "food-1");
+  db.close();
+});
+
+test("editing a newly created food preserves its RPC priority before the dependent meal", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, {
+    meal: { id: "meal-1", accountId, date: "2026-08-18", mealTime: "09:10", title: "南瓜" },
+    entries: [{ id: "entry-1", foodId: "food-1", foodName: "南瓜", amount: "2 小勺" }],
+    milkFeed: null
+  });
+  await setFoodFlags(db, "food-1", { needsObservation: true });
+  const client = createClient([
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
+  ]);
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+
+  await service.syncNow();
+  assert.deepEqual(client.calls.map((call) => call.name), ["apply_food_sync", "apply_meal_sync", "pull_all_changes"]);
+  assert.equal(client.calls[0].args.p_food.needsObservation, true);
+  db.close();
+});
+
+test("a mismatched authenticated session cannot flush another active account's queue", async () => {
+  const db = await freshDb();
+  const activeAccountId = "account-2";
+  await saveMealBundle(db, bundle("meal-1", "本机南瓜", 0, activeAccountId));
+  const client = createClient([], accountId);
+  const service = createSyncService({ db, client, accountId: activeAccountId, retryDelays: [] });
+
+  const result = await service.syncNow();
+  assert.deepEqual(result, { status: "pending", accountId: activeAccountId, reason: "session_account_mismatch", canRetry: true });
+  assert.deepEqual(client.calls, []);
+  assert.equal((await listPendingOperations(db, activeAccountId)).length, 1);
   db.close();
 });
 

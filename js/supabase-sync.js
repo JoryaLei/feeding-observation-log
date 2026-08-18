@@ -159,11 +159,18 @@ export function createSyncService({
     clearRetry();
     const activeClient = await ensureClient();
     if (!activeClient) return { status, accountId: activeAccountId };
+    const { data: sessionData, error: sessionError } = await activeClient.auth.getSession();
+    if (sessionError) return scheduleRetry(sessionError);
+    const sessionAccountId = sessionData?.session?.user?.id ?? null;
     if (!activeAccountId) {
-      const { data, error } = await activeClient.auth.getSession();
-      if (error) return scheduleRetry(error);
-      await applyAccount(data?.session?.user?.id ?? null);
+      await applyAccount(sessionAccountId);
       if (!activeAccountId) return { status, accountId: activeAccountId };
+    }
+    if (!sessionAccountId) {
+      return emit("pending", { reason: "sign_in_required", canRetry: true });
+    }
+    if (sessionAccountId !== activeAccountId) {
+      return emit("pending", { reason: "session_account_mismatch", canRetry: true });
     }
 
     emit("syncing");

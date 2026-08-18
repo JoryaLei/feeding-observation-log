@@ -5,13 +5,15 @@ function sameEntity(left, right) {
 }
 
 function withNewestPayload(existing, operation, kind = existing.kind) {
-  return {
+  const merged = {
     ...existing,
     ...operation,
     id: existing.id,
     kind,
     payload: operation.payload ?? existing.payload
   };
+  if (Object.hasOwn(existing, "createdAt")) merged.createdAt = existing.createdAt;
+  return merged;
 }
 
 export function enqueueOperation(queue, operation) {
