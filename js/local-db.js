@@ -1,4 +1,4 @@
-import { normalizeFoodName, summarizeFood } from "./domain.js";
+import { createConflictCopy, normalizeFoodName, summarizeFood } from "./domain.js";
 import { enqueueOperation } from "./sync-queue.js";
 
 const DATABASE_NAME = "feeding-observation-v1";
@@ -26,6 +26,17 @@ function createId() {
 
 function now() {
   return new Date().toISOString();
+}
+
+function hasNewerVersion(incoming, existing) {
+  return Number(incoming?.version ?? -1) > Number(existing?.version ?? -1);
+}
+
+function sameOperation(left, right) {
+  return left?.id === right?.id
+    && left?.createdAt === right?.createdAt
+    && left?.expectedVersion === right?.expectedVersion
+    && JSON.stringify(left?.payload) === JSON.stringify(right?.payload);
 }
 
 function ensureChildOwnership(meal, entry) {
@@ -240,6 +251,231 @@ export async function replacePendingOperations(db, accountId, operations) {
     for (const operation of existing) store.delete(operation.id);
     for (const operation of operations ?? []) store.put({ ...operation, accountId });
     await completion;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+function moveBundleToAccount(bundle, accountId) {
+  if (!bundle) return bundle;
+  return {
+    ...bundle,
+    meal: bundle.meal ? { ...bundle.meal, accountId } : bundle.meal,
+    entries: (bundle.entries ?? []).map((entry) => ({ ...entry, accountId })),
+    milkFeed: bundle.milkFeed ? { ...bundle.milkFeed, accountId } : bundle.milkFeed
+  };
+}
+
+function moveOperationToAccount(operation, accountId) {
+  const payload = operation.entityType === "meal"
+    ? moveBundleToAccount(operation.payload, accountId)
+    : { ...operation.payload, accountId };
+  return { ...operation, accountId, payload };
+}
+
+function moveConflictToAccount(conflict, accountId) {
+  return {
+    ...conflict,
+    accountId,
+    local: moveBundleToAccount(conflict.local, accountId),
+    remote: moveBundleToAccount(conflict.remote, accountId),
+    localCopy: conflict.localCopy ? { ...conflict.localCopy, accountId } : conflict.localCopy
+  };
+}
+
+export async function claimLocalDataForAccount(db, accountId) {
+  if (!accountId || accountId === "local") return { claimed: false };
+  const storeNames = ["meals", "foodEntries", "milkFeeds", "foods", "syncOperations", "conflicts"];
+  const transaction = db.transaction(storeNames, "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const records = {};
+    for (const storeName of storeNames) {
+      records[storeName] = await readAll(transaction.objectStore(storeName));
+    }
+    const hasLocalData = storeNames.some((storeName) => records[storeName].some((record) => record.accountId === "local"));
+    if (!hasLocalData) {
+      await completion;
+      return { claimed: false };
+    }
+    const targetHasData = storeNames.some((storeName) => records[storeName].some((record) => record.accountId === accountId));
+    if (targetHasData) {
+      try { transaction.abort(); } catch { /* Read-only decision; abort avoids an unnecessary commit. */ }
+      await completion.catch(() => {});
+      return { claimed: false, reason: "target_has_data" };
+    }
+
+    for (const storeName of ["meals", "foodEntries", "milkFeeds", "foods"]) {
+      const store = transaction.objectStore(storeName);
+      for (const entity of records[storeName]) {
+        if (entity.accountId === "local") store.put({ ...entity, accountId });
+      }
+    }
+    for (const operation of records.syncOperations) {
+      if (operation.accountId === "local") transaction.objectStore("syncOperations").put(moveOperationToAccount(operation, accountId));
+    }
+    for (const conflict of records.conflicts) {
+      if (conflict.accountId === "local") transaction.objectStore("conflicts").put(moveConflictToAccount(conflict, accountId));
+    }
+    await completion;
+    return { claimed: true };
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function acknowledgeOperation(db, operation, version) {
+  const transaction = db.transaction(["syncOperations", "meals", "foods"], "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const operations = transaction.objectStore("syncOperations");
+    const currentOperation = await requestResult(operations.get(operation.id));
+    if (sameOperation(currentOperation, operation)) {
+      operations.delete(operation.id);
+    } else if (currentOperation && currentOperation.accountId === operation.accountId) {
+      operations.put({
+        ...currentOperation,
+        expectedVersion: version,
+        kind: currentOperation.kind === "create" ? "update" : currentOperation.kind
+      });
+    }
+
+    const storeName = operation.entityType === "meal" ? "meals" : "foods";
+    const store = transaction.objectStore(storeName);
+    const entity = await requestResult(store.get(operation.entityId));
+    if (entity && entity.accountId === operation.accountId) {
+      store.put({ ...entity, version });
+    }
+    await completion;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function saveMealConflict(db, operation, remoteBundle) {
+  const local = operation.payload;
+  const remoteMeal = remoteBundle?.meal;
+  if (!local?.meal?.id || !remoteMeal?.id) throw new Error("A complete local and remote meal are required for conflict storage");
+
+  const transaction = db.transaction("conflicts", "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    transaction.objectStore("conflicts").put({
+      id: `conflict-${operation.id}`,
+      operationId: operation.id,
+      accountId: operation.accountId,
+      sourceMealId: local.meal.id,
+      local,
+      remote: remoteBundle,
+      localCopy: createConflictCopy(local.meal, remoteMeal),
+      createdAt: now(),
+      updatedAt: now()
+    });
+    await completion;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function listMealConflicts(db, accountId) {
+  const transaction = db.transaction("conflicts", "readonly");
+  const conflicts = await readAll(transaction.objectStore("conflicts").index("accountId"), accountId);
+  await transactionResult(transaction);
+  return conflicts.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)) || String(left.id).localeCompare(String(right.id)));
+}
+
+export async function reconcileRemoteChanges(db, accountId, remote) {
+  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "foods"], "readwrite");
+  const completion = transactionResult(transaction);
+  let changed = 0;
+  try {
+    const collections = [
+      ["meals", remote?.meals],
+      ["foodEntries", remote?.entries ?? remote?.foodEntries],
+      ["milkFeeds", remote?.milkFeeds],
+      ["foods", remote?.foods]
+    ];
+    for (const [storeName, entities] of collections) {
+      const store = transaction.objectStore(storeName);
+      for (const entity of entities ?? []) {
+        if (!entity?.id || entity.accountId !== accountId) continue;
+        const existing = await requestResult(store.get(entity.id));
+        if (hasNewerVersion(entity, existing)) {
+          store.put(entity);
+          changed += 1;
+        }
+      }
+    }
+    await completion;
+    return changed;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function resolveStoredMealConflict(db, accountId, conflictIdOrMealId, choice) {
+  if (choice !== "keep-local" && choice !== "keep-remote") throw new Error("Unknown conflict choice");
+  const transaction = db.transaction(["conflicts", "syncOperations", "meals", "foodEntries", "milkFeeds"], "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const conflictStore = transaction.objectStore("conflicts");
+    const conflicts = await readAll(conflictStore.index("accountId"), accountId);
+    const conflict = conflicts.find((entry) => entry.id === conflictIdOrMealId || entry.sourceMealId === conflictIdOrMealId);
+    if (!conflict) throw new Error("Unknown meal conflict");
+
+    const operations = transaction.objectStore("syncOperations");
+    const matchingOperations = (await readAll(operations.index("accountId"), accountId)).filter((operation) => (
+      operation.entityType === "meal" && operation.entityId === conflict.sourceMealId
+    ));
+
+    if (choice === "keep-local") {
+      for (const operation of matchingOperations) operations.delete(operation.id);
+      operations.put({
+        id: createId(),
+        accountId,
+        entityType: "meal",
+        entityId: conflict.local.meal.id,
+        kind: "update",
+        payload: conflict.local,
+        expectedVersion: conflict.remote.meal.version,
+        createdAt: now()
+      });
+    } else {
+      const remote = conflict.remote;
+      const mealStore = transaction.objectStore("meals");
+      const entryStore = transaction.objectStore("foodEntries");
+      const milkStore = transaction.objectStore("milkFeeds");
+      const remoteEntries = remote.entries ?? [];
+      const remoteMilkFeed = remote.milkFeed ?? null;
+      const previousEntries = await readAll(entryStore.index("mealId"), remote.meal.id);
+      const previousMilkFeeds = await readAll(milkStore.index("mealId"), remote.meal.id);
+
+      mealStore.put({ ...remote.meal, accountId });
+      const entryIds = new Set(remoteEntries.map((entry) => entry.id));
+      for (const entry of previousEntries) {
+        if (!entryIds.has(entry.id)) entryStore.delete(entry.id);
+      }
+      for (const entry of remoteEntries) entryStore.put({ ...entry, accountId, mealId: remote.meal.id });
+      for (const milkFeed of previousMilkFeeds) {
+        if (milkFeed.id !== remoteMilkFeed?.id) milkStore.delete(milkFeed.id);
+      }
+      if (remoteMilkFeed) milkStore.put({ ...remoteMilkFeed, accountId, mealId: remote.meal.id });
+      for (const operation of matchingOperations) operations.delete(operation.id);
+    }
+
+    conflictStore.delete(conflict.id);
+    await completion;
+    return conflict;
   } catch (error) {
     try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
     await completion.catch(() => {});
