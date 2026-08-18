@@ -45,6 +45,7 @@ export function createSyncService({
   let retryAttempt = 0;
   let retryTimer = null;
   let authSubscription = null;
+  let syncInFlight = null;
 
   function emit(nextStatus, nextDetail = null) {
     status = nextStatus;
@@ -99,6 +100,7 @@ export function createSyncService({
       activeAccountId = null;
       return emit(configured(runtimeConfig) || supabase ? "pending" : "local_only", { reason: "sign_in_required" });
     }
+    if (activeAccountId === nextAccountId) return { allowed: true, unchanged: true };
     const pendingOperations = activeAccountId ? await listPendingOperations(db, activeAccountId) : [];
     const switchResult = canSwitchAccount({ activeAccountId, nextAccountId, pendingOperations });
     if (!switchResult.allowed) {
@@ -122,12 +124,15 @@ export function createSyncService({
     if (!activeClient) return { status, accountId: activeAccountId };
     const { data, error } = await activeClient.auth.getSession();
     if (error) return scheduleRetry(error);
-    await applyAccount(data?.session?.user?.id ?? null);
+    const accountResult = await applyAccount(data?.session?.user?.id ?? null);
     authSubscription?.unsubscribe?.();
     const registration = activeClient.auth.onAuthStateChange((_event, session) => {
-      applyAccount(session?.user?.id ?? null).catch((error) => emit("failed", { error: toErrorMessage(error), canRetry: true }));
+      applyAccount(session?.user?.id ?? null)
+        .then((result) => result?.allowed && !result.unchanged ? syncNow() : result)
+        .catch((error) => emit("failed", { error: toErrorMessage(error), canRetry: true }));
     });
     authSubscription = registration?.data?.subscription ?? registration?.subscription ?? null;
+    if (accountResult?.allowed && !accountResult.unchanged) return syncNow();
     return { status, accountId: activeAccountId };
   }
 
@@ -150,7 +155,7 @@ export function createSyncService({
     throw new Error(`Unsupported sync entity type: ${operation.entityType}`);
   }
 
-  async function syncNow() {
+  async function performSyncNow() {
     clearRetry();
     const activeClient = await ensureClient();
     if (!activeClient) return { status, accountId: activeAccountId };
@@ -204,6 +209,14 @@ export function createSyncService({
     return emit("synced");
   }
 
+  function syncNow() {
+    if (syncInFlight) return syncInFlight;
+    syncInFlight = performSyncNow().finally(() => {
+      syncInFlight = null;
+    });
+    return syncInFlight;
+  }
+
   async function signInWithEmail(email) {
     const activeClient = await ensureClient();
     if (!activeClient) throw new Error("Cloud sync is not configured");
@@ -236,7 +249,10 @@ export function createSyncService({
     syncNow,
     retry: syncNow,
     signInWithEmail,
-    switchAccount: applyAccount,
+    switchAccount: async (nextAccountId) => {
+      const result = await applyAccount(nextAccountId);
+      return result?.allowed && !result.unchanged ? syncNow() : result;
+    },
     resolveMealConflict,
     deleteMyCloudData,
     listConflicts: () => activeAccountId ? listMealConflicts(db, activeAccountId) : Promise.resolve([]),

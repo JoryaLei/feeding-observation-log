@@ -26,12 +26,12 @@ function mealBundle(title = "南瓜") {
   };
 }
 
-test("saving one meal bundle persists entries, milk and one queued operation atomically", async () => {
+test("saving a meal bundle persists entries, milk, and ordered food/meal operations atomically", async () => {
   const db = await freshDb();
   await saveMealBundle(db, mealBundle());
 
   assert.equal((await listMealsByDateRange(db, "2026-08-18", "2026-08-18")).length, 1);
-  assert.equal((await listPendingOperations(db, "local")).length, 1);
+  assert.deepEqual((await listPendingOperations(db, "local")).map((operation) => operation.entityType), ["food", "meal"]);
   const childTransaction = db.transaction(["foodEntries", "milkFeeds"], "readonly");
   const [entry] = await new Promise((resolve, reject) => {
     const request = childTransaction.objectStore("foodEntries").getAll();
@@ -50,7 +50,7 @@ test("saving one meal bundle persists entries, milk and one queued operation ato
   const reopened = await openObservationDb();
   const [meal] = await listMealsByDateRange(reopened, "2026-08-18", "2026-08-18");
   assert.equal(meal.id, "meal-1");
-  assert.equal((await listPendingOperations(reopened, "local")).length, 1);
+  assert.deepEqual((await listPendingOperations(reopened, "local")).map((operation) => operation.entityType), ["food", "meal"]);
   reopened.close();
 });
 
@@ -60,9 +60,10 @@ test("an update coalesces into the newest pending create for the meal", async ()
   await saveMealBundle(db, mealBundle("南瓜 + 米糊"));
 
   const operations = await listPendingOperations(db, "local");
-  assert.equal(operations.length, 1);
-  assert.equal(operations[0].kind, "create");
-  assert.equal(operations[0].payload.meal.title, "南瓜 + 米糊");
+  assert.equal(operations.length, 2);
+  const mealOperation = operations.find((operation) => operation.entityType === "meal");
+  assert.equal(mealOperation.kind, "create");
+  assert.equal(mealOperation.payload.meal.title, "南瓜 + 米糊");
   db.close();
 });
 

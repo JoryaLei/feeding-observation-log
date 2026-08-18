@@ -161,6 +161,58 @@ test("a successful flush pulls full remote state once and reconciles by version"
   db.close();
 });
 
+test("a new food syncs before the meal that references it", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, {
+    meal: { id: "meal-1", accountId, date: "2026-08-18", mealTime: "09:10", title: "南瓜" },
+    entries: [{ id: "entry-1", foodId: "food-1", foodName: "南瓜", amount: "2 小勺" }],
+    milkFeed: null
+  });
+  const client = createClient([
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
+  ]);
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+
+  await service.syncNow();
+  assert.deepEqual(client.calls.map((call) => call.name), ["apply_food_sync", "apply_meal_sync", "pull_all_changes"]);
+  assert.equal(client.calls[1].args.p_entries[0].foodId, "food-1");
+  db.close();
+});
+
+test("session restoration automatically performs one guarded queue flush", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, bundle("meal-1", "本机南瓜"));
+  const client = createClient([
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
+  ]);
+  const service = createSyncService({ db, client, retryDelays: [] });
+
+  const result = await service.initialize();
+  assert.equal(result.status, "synced");
+  assert.deepEqual(client.calls.map((call) => call.name), ["apply_meal_sync", "pull_all_changes"]);
+  db.close();
+});
+
+test("overlapping syncNow calls share one flush and do not resend operations", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, bundle("meal-1", "本机南瓜"));
+  const client = createClient([
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
+  ]);
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+
+  const first = service.syncNow();
+  const second = service.syncNow();
+  assert.strictEqual(first, second);
+  await first;
+  assert.deepEqual(client.calls.map((call) => call.name), ["apply_meal_sync", "pull_all_changes"]);
+  db.close();
+});
+
 test("keeping a local conflict requeues it with the remote version before a fresh sync", async () => {
   const db = await freshDb();
   await saveMealBundle(db, bundle("meal-1", "本机南瓜", 2));
@@ -177,10 +229,12 @@ test("keeping a local conflict requeues it with the remote version before a fres
   ]);
   const service = createSyncService({ db, client, retryDelays: [] });
   await service.syncNow();
+  await saveMealBundle(db, bundle("meal-1", "本机南瓜（更新）", 2));
   const result = await service.resolveMealConflict("meal-1", "keep-local");
 
   assert.equal(result.status, "synced");
   assert.equal(client.calls[1].args.p_expected_version, 3);
+  assert.equal(client.calls[1].args.p_meal.title, "本机南瓜（更新）");
   assert.equal((await listPendingOperations(db, accountId)).length, 0);
   assert.equal((await service.listConflicts()).length, 0);
   db.close();
@@ -204,6 +258,7 @@ test("first login atomically claims local records and queued payloads before syn
   });
   const client = createClient([
     { data: { status: "applied", version: 1 }, error: null },
+    { data: { status: "applied", version: 1 }, error: null },
     { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
   ]);
   const service = createSyncService({ db, client, retryDelays: [] });
@@ -211,10 +266,10 @@ test("first login atomically claims local records and queued payloads before syn
   await service.initialize();
   assert.equal(service.getState().accountId, accountId);
   assert.equal((await listPendingOperations(db, "local")).length, 0);
-  const [operation] = await listPendingOperations(db, accountId);
-  assert.equal(operation.payload.meal.accountId, accountId);
-  assert.equal(operation.payload.entries[0].accountId, accountId);
-  assert.equal(operation.payload.milkFeed.accountId, accountId);
+  assert.equal((await listPendingOperations(db, accountId)).length, 0);
+  assert.equal(client.calls[1].args.p_meal.accountId, accountId);
+  assert.equal(client.calls[1].args.p_entries[0].accountId, accountId);
+  assert.equal(client.calls[1].args.p_milk_feed.accountId, accountId);
 
   const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "foods"], "readonly");
   const accountIds = await Promise.all(["meals", "foodEntries", "milkFeeds", "foods"].map((storeName) => new Promise((resolve, reject) => {
@@ -224,8 +279,6 @@ test("first login atomically claims local records and queued payloads before syn
   })));
   assert.deepEqual(accountIds, [[accountId], [accountId], [accountId], [accountId]]);
 
-  await service.syncNow();
-  assert.equal(client.calls[0].args.p_meal.accountId, accountId);
   db.close();
 });
 

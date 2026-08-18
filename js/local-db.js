@@ -3,6 +3,7 @@ import { enqueueOperation } from "./sync-queue.js";
 
 const DATABASE_NAME = "feeding-observation-v1";
 const DATABASE_VERSION = 1;
+let lastOperationTimestamp = 0;
 
 function requestResult(request) {
   return new Promise((resolve, reject) => {
@@ -26,6 +27,11 @@ function createId() {
 
 function now() {
   return new Date().toISOString();
+}
+
+function operationTimestamp() {
+  lastOperationTimestamp = Math.max(Date.now(), lastOperationTimestamp + 1);
+  return new Date(lastOperationTimestamp).toISOString();
 }
 
 function hasNewerVersion(incoming, existing) {
@@ -62,13 +68,13 @@ async function replaceEntityOperation(transaction, operation) {
 async function ensureFood(transaction, entry, accountId) {
   const foods = transaction.objectStore("foods");
   const normalizedName = normalizeFoodName(entry.foodName);
-  if (!normalizedName) return entry;
+  if (!normalizedName) return { entry, food: null };
 
   const existing = await requestResult(foods.index("accountNormalizedName").get([accountId, normalizedName]));
-  if (existing) return { ...entry, foodId: existing.id };
+  if (existing) return { entry: { ...entry, foodId: existing.id }, food: null };
 
   const foodId = entry.foodId ?? createId();
-  foods.put({
+  const food = {
     id: foodId,
     accountId,
     name: String(entry.foodName).trim(),
@@ -77,10 +83,12 @@ async function ensureFood(transaction, entry, accountId) {
     observeIndividually: entry.observeIndividually ?? Boolean(entry.isNewSuggestion),
     needsObservation: false,
     isStable: false,
+    version: 0,
     createdAt: now(),
     updatedAt: now()
-  });
-  return { ...entry, foodId };
+  };
+  foods.put(food);
+  return { entry: { ...entry, foodId }, food };
 }
 
 export async function openObservationDb() {
@@ -143,9 +151,12 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
     ]);
     const persistedMeal = { ...meal, updatedAt: now() };
     const entries = [];
+    const newFoods = [];
     for (const entry of bundle.entries ?? []) {
       const ownedEntry = ensureChildOwnership(persistedMeal, entry);
-      entries.push(await ensureFood(transaction, ownedEntry, persistedMeal.accountId));
+      const resolved = await ensureFood(transaction, ownedEntry, persistedMeal.accountId);
+      entries.push(resolved.entry);
+      if (resolved.food) newFoods.push(resolved.food);
     }
     const milkFeed = bundle.milkFeed ? ensureChildOwnership(persistedMeal, bundle.milkFeed) : null;
 
@@ -161,6 +172,18 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
     if (milkFeed) milkFeeds.put(milkFeed);
 
     if (enqueue) {
+      for (const food of newFoods) {
+        await replaceEntityOperation(transaction, {
+          id: createId(),
+          accountId: persistedMeal.accountId,
+          entityType: "food",
+          entityId: food.id,
+          kind: "create",
+          payload: food,
+          expectedVersion: 0,
+          createdAt: operationTimestamp()
+        });
+      }
       await replaceEntityOperation(transaction, {
         id: createId(),
         accountId: persistedMeal.accountId,
@@ -169,7 +192,7 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
         kind: previousMeal ? "update" : "create",
         payload: { meal: persistedMeal, entries, milkFeed },
         expectedVersion: previousMeal?.version ?? 0,
-        createdAt: now()
+        createdAt: operationTimestamp()
       });
     }
     await completion;
@@ -225,7 +248,7 @@ export async function setFoodFlags(db, foodId, flags) {
       kind: "update",
       payload: updatedFood,
       expectedVersion: food.version ?? 0,
-      createdAt: now()
+      createdAt: operationTimestamp()
     });
     await completion;
   } catch (error) {
@@ -439,6 +462,9 @@ export async function resolveStoredMealConflict(db, accountId, conflictIdOrMealI
     ));
 
     if (choice === "keep-local") {
+      const latestOperation = matchingOperations.reduce((latest, operation) => (
+        !latest || String(operation.createdAt).localeCompare(String(latest.createdAt)) > 0 ? operation : latest
+      ), null);
       for (const operation of matchingOperations) operations.delete(operation.id);
       operations.put({
         id: createId(),
@@ -446,7 +472,7 @@ export async function resolveStoredMealConflict(db, accountId, conflictIdOrMealI
         entityType: "meal",
         entityId: conflict.local.meal.id,
         kind: "update",
-        payload: conflict.local,
+        payload: latestOperation?.payload ?? conflict.local,
         expectedVersion: conflict.remote.meal.version,
         createdAt: now()
       });
