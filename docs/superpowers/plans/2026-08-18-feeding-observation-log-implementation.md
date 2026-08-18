@@ -89,7 +89,7 @@ export function createSyncService({ db, onStateChange, onDataChange });
 // Service exposes: signInWithEmail(email), signOut(), syncNow(), getSession(), resolveMealConflict(id, choice), deleteCloudData()
 ```
 
-`mealBundle` has `{ meal, entries, milkFeed }`. `meal` has `id`, `accountId`, `date`, `mealTime`, `title`, `notes`, `version`, `updatedAt`, `deletedAt`; each entry has a stable `id`, `mealId`, `foodId`, `amount`, `form`, `method`, `preference`, `isSmooth`, `observeIndividually`, `notes`; `milkFeed` has a stable `id`, `mealId`, `feedTime`, `offeredMl`, `consumedMl`. IDs use `crypto.randomUUID()` and are created on the client so offline records have stable identities before syncing.
+`mealBundle` has `{ meal, entries, milkFeed }`. `meal` has `id`, `accountId`, `date`, `mealTime`, `title`, `notes`, `version`, `updatedAt`, `deletedAt`; each entry has a stable `id`, `accountId`, `mealId`, `foodId`, `amount`, `form`, `method`, `preference`, `isSmooth`, `observeIndividually`, `notes`; `milkFeed` has a stable `id`, `accountId`, `mealId`, `feedTime`, `offeredMl`, `consumedMl`. Child `accountId` values must equal their parent meal's `accountId`. IDs use `crypto.randomUUID()` and are created on the client so offline records have stable identities before syncing.
 
 ### Task 1: Establish Test Tooling and the New Domain Contract
 
@@ -236,8 +236,8 @@ test("saving one meal bundle persists entries, milk and one queued operation ato
   const db = await openObservationDb();
   await saveMealBundle(db, {
     meal: { id: "meal-1", accountId: "local", date: "2026-08-18", mealTime: "09:10", title: "南瓜", version: 1 },
-    entries: [{ id: "entry-1", mealId: "meal-1", foodId: "food-1", foodName: "南瓜", amount: "2 小勺" }],
-    milkFeed: { id: "milk-1", mealId: "meal-1", feedTime: "10:00", offeredMl: 150, consumedMl: 120 }
+    entries: [{ id: "entry-1", accountId: "local", mealId: "meal-1", foodId: "food-1", foodName: "南瓜", amount: "2 小勺" }],
+    milkFeed: { id: "milk-1", accountId: "local", mealId: "meal-1", feedTime: "10:00", offeredMl: 150, consumedMl: 120 }
   });
   assert.equal((await listMealsByDateRange(db, "2026-08-18", "2026-08-18")).length, 1);
   assert.equal((await listPendingOperations(db, "local")).length, 1);
