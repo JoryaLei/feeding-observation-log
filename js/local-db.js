@@ -123,7 +123,13 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
   const completion = transactionResult(transaction);
   try {
     const mealStore = transaction.objectStore("meals");
-    const previousMeal = await requestResult(mealStore.get(meal.id));
+    const foodEntries = transaction.objectStore("foodEntries");
+    const milkFeeds = transaction.objectStore("milkFeeds");
+    const [previousMeal, previousEntries, previousMilkFeeds] = await Promise.all([
+      requestResult(mealStore.get(meal.id)),
+      readAll(foodEntries.index("mealId"), meal.id),
+      readAll(milkFeeds.index("mealId"), meal.id)
+    ]);
     const persistedMeal = { ...meal, updatedAt: now() };
     const entries = [];
     for (const entry of bundle.entries ?? []) {
@@ -133,8 +139,15 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
     const milkFeed = bundle.milkFeed ? ensureChildOwnership(persistedMeal, bundle.milkFeed) : null;
 
     mealStore.put(persistedMeal);
-    for (const entry of entries) transaction.objectStore("foodEntries").put(entry);
-    if (milkFeed) transaction.objectStore("milkFeeds").put(milkFeed);
+    const entryIds = new Set(entries.map((entry) => entry.id));
+    for (const entry of previousEntries) {
+      if (!entryIds.has(entry.id)) foodEntries.delete(entry.id);
+    }
+    for (const entry of entries) foodEntries.put(entry);
+    for (const previousMilkFeed of previousMilkFeeds) {
+      if (previousMilkFeed.id !== milkFeed?.id) milkFeeds.delete(previousMilkFeed.id);
+    }
+    if (milkFeed) milkFeeds.put(milkFeed);
 
     if (enqueue) {
       await replaceEntityOperation(transaction, {

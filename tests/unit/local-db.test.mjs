@@ -66,6 +66,33 @@ test("an update coalesces into the newest pending create for the meal", async ()
   db.close();
 });
 
+test("updating a meal removes child records omitted by the newest bundle", async () => {
+  const db = await freshDb();
+  const initial = mealBundle();
+  initial.entries.push({
+    id: "entry-2", accountId: "local", mealId: "meal-1", foodId: "food-2", foodName: "西兰花",
+    amount: "1 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "一般", isSmooth: true
+  });
+  await saveMealBundle(db, initial);
+  await saveMealBundle(db, { ...mealBundle("南瓜"), milkFeed: null });
+
+  const childTransaction = db.transaction(["foodEntries", "milkFeeds"], "readonly");
+  const entries = await new Promise((resolve, reject) => {
+    const request = childTransaction.objectStore("foodEntries").index("mealId").getAll("meal-1");
+    request.addEventListener("success", () => resolve(request.result), { once: true });
+    request.addEventListener("error", () => reject(request.error), { once: true });
+  });
+  const milkFeeds = await new Promise((resolve, reject) => {
+    const request = childTransaction.objectStore("milkFeeds").index("mealId").getAll("meal-1");
+    request.addEventListener("success", () => resolve(request.result), { once: true });
+    request.addEventListener("error", () => reject(request.error), { once: true });
+  });
+  assert.deepEqual(entries.map((entry) => entry.id), ["entry-1"]);
+  assert.deepEqual(milkFeeds, []);
+  assert.deepEqual((await listFoodSummaries(db)).map((food) => [food.name, food.count]), [["南瓜", 1], ["西兰花", 0]]);
+  db.close();
+});
+
 test("food summaries derive history and food flags create a food operation", async () => {
   const db = await freshDb();
   await saveMealBundle(db, mealBundle());
