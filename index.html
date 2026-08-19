@@ -52,17 +52,17 @@
             <p>从第一餐开始，辅食和关联的瓶喂奶量会一起留在这里。</p>
             <button class="primary-button" type="button" data-open-meal-drawer data-testid="add-first-meal">记录第一餐</button>
           </div>
-          <div class="meal-preview" aria-label="餐次条展示示例">
-            <span class="preview-label">餐次条示例</span>
+          <div class="meal-preview" inert aria-hidden="true">
+            <span class="preview-label">餐次条版式示意 · 非记录</span>
             <article class="meal-sticker meal-sticker--actual">
-              <time class="meal-time" datetime="09:10">09:10</time>
+              <span class="meal-time">--:--</span>
               <div class="meal-food">
-                <strong>南瓜泥</strong>
-                <span>示例 · 新食材</span>
+                <strong>食材名称</strong>
+                <span>状态标签</span>
               </div>
-              <div class="meal-milk" aria-label="瓶喂奶提供150毫升，摄入120毫升">
-                <span>奶 10:00</span>
-                <strong>150 / 120 ml</strong>
+              <div class="meal-milk">
+                <span>奶 --:--</span>
+                <strong>-- / -- ml</strong>
                 <small>提供 / 摄入</small>
               </div>
             </article>
@@ -130,14 +130,7 @@
                 <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月15日，无餐食记录"><span class="calendar-date">15</span></button>
                 <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月16日，无餐食记录"><span class="calendar-date">16</span></button>
                 <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月17日，无餐食记录"><span class="calendar-date">17</span></button>
-                <button class="calendar-cell calendar-cell--selected" type="button" data-open-day-detail aria-label="8月18日，09:10 南瓜泥，瓶喂奶提供150毫升，摄入120毫升">
-                  <span class="calendar-date">18</span>
-                  <span class="meal-sticker meal-sticker--actual meal-sticker--calendar">
-                    <time class="meal-time" datetime="09:10">09:10</time>
-                    <span class="meal-food"><strong>南瓜泥</strong><span>新食材</span></span>
-                    <span class="meal-milk"><strong>150 / 120</strong><small>提供 / 摄入 ml</small></span>
-                  </span>
-                </button>
+                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月18日，无餐食记录"><span class="calendar-date">18</span></button>
                 <button class="calendar-cell calendar-cell--today" type="button" data-open-day-detail aria-label="8月19日，今天，无餐食记录"><span class="calendar-date">19</span><span class="today-label">今天</span></button>
                 <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月20日，无餐食记录"><span class="calendar-date">20</span></button>
                 <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月21日，无餐食记录"><span class="calendar-date">21</span></button>
@@ -151,18 +144,12 @@
           <aside class="history-day-detail sticker-card" id="historyDayDetail" aria-labelledby="history-detail-title">
             <div class="detail-heading">
               <div>
-                <p>星期二</p>
-                <h2 id="history-detail-title">8月18日</h2>
+                <p>单日详情</p>
+                <h2 id="history-detail-title">未选择日期</h2>
               </div>
-              <span class="status-pill status-pill--actual"><span class="status-dot" aria-hidden="true"></span>1 餐</span>
             </div>
-            <article class="meal-sticker meal-sticker--actual">
-              <time class="meal-time" datetime="09:10">09:10</time>
-              <div class="meal-food"><strong>南瓜泥</strong><span>示例 · 新食材</span></div>
-              <div class="meal-milk"><span>奶 10:00</span><strong>150 / 120 ml</strong><small>提供 / 摄入</small></div>
-            </article>
-            <p class="detail-note">选择日期后，这里会按餐次显示完整记录。</p>
-            <button class="secondary-button" type="button" data-open-day-detail>查看单日详情</button>
+            <p class="detail-note">选择有记录的日期后，这里会按餐次显示完整信息。</p>
+            <button class="secondary-button" type="button" disabled>查看单日详情</button>
           </aside>
         </div>
       </section>
@@ -278,17 +265,28 @@
     <dialog class="bottom-drawer day-detail-dialog" id="dayDetailDialog" aria-labelledby="day-detail-title">
       <div class="drawer-handle" aria-hidden="true"></div>
       <div class="dialog-heading">
-        <div><p>星期二</p><h2 id="day-detail-title">8月18日</h2></div>
+        <div><p>历史记录</p><h2 id="day-detail-title">单日详情</h2></div>
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭单日详情" title="关闭">×</button>
       </div>
-      <article class="meal-sticker meal-sticker--actual">
-        <time class="meal-time" datetime="09:10">09:10</time>
-        <div class="meal-food"><strong>南瓜泥</strong><span>示例 · 新食材</span></div>
-        <div class="meal-milk"><span>奶 10:00</span><strong>150 / 120 ml</strong><small>提供 / 摄入</small></div>
-      </article>
-      <p class="detail-note">完整餐食信息会在记录后显示在这里。</p>
+      <p class="detail-note">这个日期还没有餐食记录。</p>
       <button class="secondary-button" type="button" data-close-dialog>关闭详情</button>
     </dialog>
+
+    <template id="calendarMealStickerTemplate">
+      <span class="meal-sticker meal-sticker--actual meal-sticker--calendar">
+        <span class="meal-time">--:--</span>
+        <span class="meal-food"><strong>食材名称</strong><span>状态标签</span></span>
+        <span class="meal-milk"><strong>-- / --</strong><small>提供 / 摄入 ml</small></span>
+      </span>
+    </template>
+
+    <template id="dayDetailMealStickerTemplate">
+      <article class="meal-sticker meal-sticker--actual">
+        <span class="meal-time">--:--</span>
+        <div class="meal-food"><strong>食材名称</strong><span>状态标签</span></div>
+        <div class="meal-milk"><span>奶 --:--</span><strong>-- / -- ml</strong><small>提供 / 摄入</small></div>
+      </article>
+    </template>
 
     <dialog class="modal-dialog" id="authDialog" aria-labelledby="auth-title">
       <div class="dialog-heading">

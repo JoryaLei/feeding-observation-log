@@ -8,6 +8,8 @@ const PAGE_NAMES = {
 const pagePanels = [...document.querySelectorAll("[data-page-panel]")];
 const pageTriggers = [...document.querySelectorAll("[data-page-target]")];
 const dialogOpeners = new WeakMap();
+const dialogCloseTimers = new WeakMap();
+const DRAWER_TRANSITION_MS = 180;
 let toastTimer = 0;
 
 function setActivePage(pageId, { moveFocus = false } = {}) {
@@ -62,13 +64,25 @@ function setMealDefaults() {
 
 function openDialog(dialog, opener) {
   if (!(dialog instanceof HTMLDialogElement)) return;
+  const pendingClose = dialogCloseTimers.get(dialog);
+  if (pendingClose) window.clearTimeout(pendingClose);
+  dialogCloseTimers.delete(dialog);
+  dialog.classList.remove("is-closing");
   dialogOpeners.set(dialog, opener || document.activeElement);
   if (!dialog.open) dialog.showModal();
 }
 
 function closeDialog(dialog) {
   if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return;
-  dialog.close();
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!dialog.classList.contains("bottom-drawer") || reduceMotion) {
+    dialog.close();
+    return;
+  }
+  if (dialog.classList.contains("is-closing")) return;
+  dialog.classList.add("is-closing");
+  const timer = window.setTimeout(() => dialog.close(), DRAWER_TRANSITION_MS);
+  dialogCloseTimers.set(dialog, timer);
 }
 
 function returnDialogFocus(dialog) {
@@ -140,7 +154,17 @@ document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) closeDialog(dialog);
   });
-  dialog.addEventListener("close", () => returnDialogFocus(dialog));
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeDialog(dialog);
+  });
+  dialog.addEventListener("close", () => {
+    const pendingClose = dialogCloseTimers.get(dialog);
+    if (pendingClose) window.clearTimeout(pendingClose);
+    dialogCloseTimers.delete(dialog);
+    dialog.classList.remove("is-closing");
+    returnDialogFocus(dialog);
+  });
 });
 
 document.querySelectorAll(".segmented-control").forEach((control) => {

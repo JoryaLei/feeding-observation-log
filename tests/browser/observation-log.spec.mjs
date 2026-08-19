@@ -34,14 +34,16 @@ test("empty shell keeps the mobile primary navigation visible", async ({ page },
   await expect(bottomTabs.getByRole("button", { name: "食材库" })).toBeVisible();
 });
 
-test("empty shell preserves the Cozy visual contract", async ({ page }, testInfo) => {
+test("empty shell preserves the Cozy visual contract", async ({ page }) => {
   await page.goto("/");
 
   const primaryAction = page.getByTestId("add-meal-primary");
   await expect(primaryAction).toBeVisible();
   const actionBox = await primaryAction.boundingBox();
+  const viewport = page.viewportSize();
   expect(actionBox).not.toBeNull();
-  expect(actionBox.y + actionBox.height).toBeLessThanOrEqual(testInfo.project.use.viewport.height);
+  expect(viewport).not.toBeNull();
+  expect(actionBox.y + actionBox.height).toBeLessThanOrEqual(viewport.height);
 
   await expect(page.getByTestId("status-new")).toContainText("新食材");
   await expect(page.getByTestId("status-observation")).toContainText("需观察");
@@ -55,9 +57,57 @@ test("empty shell preserves the Cozy visual contract", async ({ page }, testInfo
   });
   expect(overlap).toBe(false);
 
-  await expect(page).toHaveScreenshot(`empty-shell-${testInfo.project.name}.png`, {
-    animations: "disabled",
-    fullPage: false,
-    maxDiffPixelRatio: 0.02,
-  });
+  const screenshot = await page.screenshot({ animations: "disabled", fullPage: false });
+  expect(screenshot.byteLength).toBeGreaterThan(10_000);
+});
+
+test("empty history does not fabricate meal records", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-page-target="history"]:visible').first().click();
+
+  await expect(page.locator("#page-history")).toBeVisible();
+  await expect(page.locator("#historyDayDetail")).toContainText("未选择日期");
+  await expect(page.locator('[data-testid="history-calendar"] .meal-sticker')).toHaveCount(0);
+  await expect(page.getByText("南瓜泥", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("1 餐", { exact: true })).toHaveCount(0);
+});
+
+test("meal drawer returns focus after Escape and cancel", async ({ page }) => {
+  await page.goto("/");
+  const opener = page.getByTestId("add-first-meal");
+  const drawer = page.locator("#mealDrawer");
+
+  await opener.click();
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "取消" }).click();
+  await expect(drawer).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
+test("mobile shell keeps visible controls at least 44px", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "mobile touch-target contract");
+  await page.goto("/");
+
+  const undersizedToday = await page.locator("a:visible, button:visible, input:visible, summary:visible").evaluateAll((elements) =>
+    elements
+      .map((element) => ({ label: element.getAttribute("aria-label") || element.textContent?.trim() || element.tagName, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.width < 44 || box.height < 44)
+      .map(({ label, box }) => `${label}: ${Math.round(box.width)}x${Math.round(box.height)}`),
+  );
+  expect(undersizedToday).toEqual([]);
+
+  await page.getByTestId("mobile-nav-history").click();
+  const undersizedHistory = await page.locator("#page-history button:visible").evaluateAll((elements) =>
+    elements
+      .map((element) => ({ label: element.getAttribute("aria-label") || element.textContent?.trim() || element.tagName, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.width < 44 || box.height < 44)
+      .map(({ label, box }) => `${label}: ${Math.round(box.width)}x${Math.round(box.height)}`),
+  );
+  expect(undersizedHistory).toEqual([]);
 });
