@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import {
   clearObservationDbForTest,
+  getMealBundle,
   hasPendingOperationsForOtherAccount,
   listFoodSummaries,
   listMealsByDateRange,
@@ -31,6 +32,10 @@ test("saving a meal bundle persists entries, milk, and ordered food/meal operati
   await saveMealBundle(db, mealBundle());
 
   assert.equal((await listMealsByDateRange(db, "2026-08-18", "2026-08-18")).length, 1);
+  const persistedBundle = await getMealBundle(db, "meal-1");
+  assert.equal(persistedBundle.meal.id, "meal-1");
+  assert.equal(persistedBundle.entries[0].id, "entry-1");
+  assert.equal(persistedBundle.milkFeed.id, "milk-1");
   assert.deepEqual((await listPendingOperations(db, "local")).map((operation) => operation.entityType), ["food", "meal"]);
   const childTransaction = db.transaction(["foodEntries", "milkFeeds"], "readonly");
   const [entry] = await new Promise((resolve, reject) => {

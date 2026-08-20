@@ -81,17 +81,20 @@ export function validateMealDraft(draft) {
     if (String(entry?.amount ?? "").trim() === "") {
       fieldErrors[`entries.${index}.amount`] = "请填写进食量";
     }
+    if (!PREFERENCE_LEVELS.includes(entry?.preference)) {
+      fieldErrors[`entries.${index}.preference`] = "请选择喜欢程度";
+    }
   });
 
   const milkFeed = draft?.milkFeed;
   if (milkFeed) {
     const offered = milkFeed.offeredMl;
     const consumed = milkFeed.consumedMl;
-    if (offered !== "" && offered != null && (!Number.isFinite(Number(offered)) || Number(offered) < 0)) {
-      fieldErrors["milkFeed.offeredMl"] = "提供量必须是非负数";
+    if (offered !== "" && offered != null && (!Number.isInteger(Number(offered)) || Number(offered) < 0)) {
+      fieldErrors["milkFeed.offeredMl"] = "提供量必须是非负整数";
     }
-    if (consumed !== "" && consumed != null && (!Number.isFinite(Number(consumed)) || Number(consumed) < 0)) {
-      fieldErrors["milkFeed.consumedMl"] = "摄入量必须是非负数";
+    if (consumed !== "" && consumed != null && (!Number.isInteger(Number(consumed)) || Number(consumed) < 0)) {
+      fieldErrors["milkFeed.consumedMl"] = "摄入量必须是非负整数";
     }
     if (offered !== "" && offered != null && consumed !== "" && consumed != null && Number.isFinite(Number(offered)) && Number.isFinite(Number(consumed)) && Number(consumed) > Number(offered)) {
       fieldErrors["milkFeed.consumedMl"] = "摄入量不能大于提供量";

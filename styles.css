@@ -389,6 +389,54 @@ button:disabled:active {
   padding: clamp(24px, 4vw, 44px);
 }
 
+.today-timeline {
+  margin-bottom: 28px;
+}
+
+.today-meal-list {
+  display: grid;
+  gap: 14px;
+}
+
+.meal-edit-button {
+  width: 100%;
+  padding: 0;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.meal-edit-button:not(.has-milk) {
+  grid-template-columns: 70px minmax(0, 1fr);
+}
+
+.meal-edit-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.today-food-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.today-food-item {
+  display: grid;
+  gap: 3px;
+  padding: 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.today-food-item span,
+.today-food-item small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .empty-copy h2 {
   margin-bottom: 8px;
   font-size: 24px;
@@ -1001,7 +1049,7 @@ dialog::backdrop {
   position: relative;
 }
 
-.form-grid label > span {
+.form-grid label > .field-suffix {
   position: absolute;
   right: 10px;
   bottom: 12px;
@@ -1010,6 +1058,7 @@ dialog::backdrop {
 }
 
 .food-entry-shell {
+  position: relative;
   display: grid;
   gap: 14px;
   margin: 0;
@@ -1017,6 +1066,170 @@ dialog::backdrop {
   border: 2px solid var(--ink);
   border-radius: 14px;
   background: var(--surface);
+}
+
+.meal-entries {
+  display: grid;
+  gap: 18px;
+}
+
+.food-entry-shell .remove-food-button {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 24px;
+}
+
+.entry-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.entry-status-line .status-pill {
+  min-height: 28px;
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.entry-form-grid {
+  align-items: start;
+}
+
+.choice-fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice-fieldset > legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.preference-control {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.preference-control button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 3px;
+  border: 1.5px solid var(--ink);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.preference-control button.is-selected {
+  background: var(--ink);
+  color: #fff;
+}
+
+.smooth-control {
+  justify-self: start;
+}
+
+.entry-advanced {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1.5px dashed var(--ink);
+}
+
+.observation-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+
+.meal-form .observation-toggles label {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+}
+
+.observation-toggles input {
+  width: 22px;
+  min-height: 22px;
+  margin: 0;
+}
+
+.field-error {
+  position: static !important;
+  display: block;
+  color: var(--danger) !important;
+  font-size: 12px !important;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.food-suggestions {
+  display: grid;
+  max-height: 210px;
+  margin-top: -8px;
+  overflow-y: auto;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.food-suggestions button {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+}
+
+.food-suggestions button:last-child {
+  border-bottom: 0;
+}
+
+.food-suggestions button:hover,
+.food-suggestions button:focus-visible {
+  background: var(--sunny);
+}
+
+.food-suggestions small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.food-suggestions p {
+  margin: 0;
+  padding: 12px;
+  font-size: 12px;
+}
+
+.add-food-button {
+  justify-self: start;
 }
 
 .food-entry-shell legend {
@@ -1367,6 +1580,18 @@ dialog::backdrop {
   .form-grid--three,
   .conflict-versions {
     grid-template-columns: 1fr;
+  }
+
+  .entry-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .page-heading > .primary-button {
+    min-height: 46px;
+  }
+
+  .preference-control {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .day-detail-dialog > .meal-sticker {

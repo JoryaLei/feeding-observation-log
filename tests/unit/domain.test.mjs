@@ -49,7 +49,23 @@ test("normalization merges whitespace variants", () => {
 
 test("meal validation rejects missing food amount and impossible milk quantity", () => {
   const result = validateMealDraft({ entries: [{ foodName: "南瓜", amount: "" }], milkFeed: { offeredMl: 90, consumedMl: 120 } });
-  assert.deepEqual(result.fieldErrors, { "entries.0.amount": "请填写进食量", "milkFeed.consumedMl": "摄入量不能大于提供量" });
+  assert.deepEqual(result.fieldErrors, {
+    "entries.0.amount": "请填写进食量",
+    "entries.0.preference": "请选择喜欢程度",
+    "milkFeed.consumedMl": "摄入量不能大于提供量"
+  });
+});
+
+test("meal validation requires a preference and whole-number milk quantities", () => {
+  const result = validateMealDraft({
+    entries: [{ foodName: "南瓜", amount: "2 小勺", preference: "" }],
+    milkFeed: { offeredMl: 90.5, consumedMl: -1 }
+  });
+  assert.deepEqual(result.fieldErrors, {
+    "entries.0.preference": "请选择喜欢程度",
+    "milkFeed.offeredMl": "提供量必须是非负整数",
+    "milkFeed.consumedMl": "摄入量必须是非负整数"
+  });
 });
 
 test("calendar keeps two meals separately and counts the remainder", () => {

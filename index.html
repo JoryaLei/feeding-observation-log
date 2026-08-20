@@ -42,7 +42,7 @@
           <button class="primary-button" type="button" data-open-meal-drawer data-testid="add-meal-primary">记录这一餐</button>
         </div>
 
-        <section class="today-empty sticker-card" aria-labelledby="today-empty-title">
+        <section class="today-empty sticker-card" id="todayEmpty" aria-labelledby="today-empty-title">
           <div class="empty-sticker" aria-hidden="true">
             <span class="bowl-rim"></span>
             <span class="bowl-face"><i></i><i></i><b></b></span>
@@ -69,6 +69,16 @@
           </div>
         </section>
 
+        <section class="today-timeline" id="todayTimeline" aria-labelledby="today-timeline-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="today-timeline-title">今日餐次</h2>
+              <p>按辅食时间排列，奶量保留实际喂奶时间。</p>
+            </div>
+          </div>
+          <div class="today-meal-list" data-testid="today-meal-list"></div>
+        </section>
+
         <section class="status-overview" aria-labelledby="status-title">
           <div class="section-heading">
             <div>
@@ -81,6 +91,7 @@
             <span class="status-pill status-pill--corrected" data-testid="status-observation"><span class="status-dot" aria-hidden="true"></span>需观察</span>
             <span class="status-pill status-pill--mint" data-testid="status-stable"><span class="status-dot" aria-hidden="true"></span>已稳定</span>
           </div>
+          <div class="today-food-summary" id="todayFoodSummary" hidden></div>
         </section>
       </section>
 
@@ -196,7 +207,7 @@
                 <h2 id="account-title">账号与同步</h2>
                 <p>未登录</p>
               </div>
-              <span class="sync-indicator" data-sync-state="local"><span class="sync-dot" aria-hidden="true"></span>仅保存在这台设备</span>
+              <span class="sync-indicator" data-sync-state="local"><span class="sync-dot" aria-hidden="true"></span><span>仅保存在这台设备</span></span>
             </div>
             <p>登录后可在其他设备查看记录，并在网络可用时自动同步。</p>
             <div class="button-row">
@@ -230,34 +241,31 @@
       <div class="drawer-handle" aria-hidden="true"></div>
       <div class="dialog-heading">
         <div>
-          <p>新增记录</p>
+          <p id="meal-drawer-mode">新增记录</p>
           <h2 id="meal-drawer-title">记录这一餐</h2>
         </div>
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭餐食抽屉" title="关闭">×</button>
       </div>
-      <form id="mealForm" class="meal-form">
+      <form id="mealForm" class="meal-form" novalidate>
         <div class="form-grid">
-          <label>日期<input type="date" name="mealDate" value="2026-08-19" /></label>
-          <label>辅食时间<input type="time" name="mealTime" value="09:00" /></label>
+          <label>日期<input type="date" name="mealDate" aria-label="日期" required /><span class="field-error" data-error-for="date"></span></label>
+          <label>辅食时间<input type="time" name="mealTime" aria-label="辅食时间" required /><span class="field-error" data-error-for="mealTime"></span></label>
         </div>
-        <label>餐食名称<input type="text" name="mealTitle" placeholder="会根据食材自动生成" /></label>
-        <fieldset class="food-entry-shell">
-          <legend>食材 1</legend>
-          <label>食材名称<input type="text" name="foodName" placeholder="例如：南瓜" /></label>
-          <label>进食量<input type="text" name="foodAmount" placeholder="例如：2 小勺" /></label>
-        </fieldset>
-        <button class="secondary-button" type="button">添加一种食材</button>
-        <details class="milk-section">
+        <label>餐食名称<input type="text" name="mealTitle" aria-label="餐食名称" placeholder="会根据食材自动生成" /></label>
+        <label>餐食备注<textarea name="mealNotes" aria-label="餐食备注" rows="2" placeholder="可选，记录这餐的背景"></textarea></label>
+        <div class="meal-entries" id="mealEntries"></div>
+        <button class="secondary-button add-food-button" type="button" data-testid="add-food-entry">添加一种食材</button>
+        <details class="milk-section" id="milkSection">
           <summary>关联瓶喂奶</summary>
           <div class="form-grid form-grid--three">
-            <label>喂奶时间<input type="time" name="milkTime" /></label>
-            <label>提供量<input type="number" min="0" step="1" name="milkOffered" inputmode="numeric" /><span>ml</span></label>
-            <label>摄入量<input type="number" min="0" step="1" name="milkConsumed" inputmode="numeric" /><span>ml</span></label>
+            <label>喂奶时间<input type="time" name="milkTime" aria-label="喂奶时间" /><span class="field-error" data-error-for="milkFeed.feedTime"></span></label>
+            <label>提供量<input type="number" min="0" step="1" name="milkOffered" aria-label="提供量" inputmode="numeric" /><span class="field-suffix">ml</span><span class="field-error" data-error-for="milkFeed.offeredMl"></span></label>
+            <label>摄入量<input type="number" min="0" step="1" name="milkConsumed" aria-label="摄入量" inputmode="numeric" /><span class="field-suffix">ml</span><span class="field-error" data-error-for="milkFeed.consumedMl"></span></label>
           </div>
         </details>
         <div class="dialog-actions">
           <button class="secondary-button" type="button" data-close-dialog>取消</button>
-          <button class="primary-button" type="button" data-testid="save-meal">保存餐食</button>
+          <button class="primary-button" type="submit" data-testid="save-meal">保存餐食</button>
         </div>
       </form>
     </dialog>
@@ -338,6 +346,6 @@
     <div class="sr-only" id="syncStatus" role="status" aria-live="polite">仅保存在这台设备</div>
 
     <script src="./runtime-config.js"></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=7"></script>
   </body>
 </html>

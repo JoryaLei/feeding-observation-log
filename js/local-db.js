@@ -212,6 +212,18 @@ export async function listMealsByDateRange(db, startDate, endDate) {
     .sort((left, right) => String(left.date).localeCompare(String(right.date)) || String(left.mealTime).localeCompare(String(right.mealTime)));
 }
 
+export async function getMealBundle(db, mealId) {
+  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds"], "readonly");
+  const [meal, entries, milkFeeds] = await Promise.all([
+    requestResult(transaction.objectStore("meals").get(mealId)),
+    readAll(transaction.objectStore("foodEntries").index("mealId"), mealId),
+    readAll(transaction.objectStore("milkFeeds").index("mealId"), mealId)
+  ]);
+  await transactionResult(transaction);
+  if (!meal || meal.deletedAt) return null;
+  return { meal, entries, milkFeed: milkFeeds[0] ?? null };
+}
+
 export async function listFoodSummaries(db) {
   const transaction = db.transaction(["foods", "foodEntries", "meals"], "readonly");
   const [foods, entries, meals] = await Promise.all([

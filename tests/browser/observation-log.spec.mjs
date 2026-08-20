@@ -1,5 +1,48 @@
 import { expect, test } from "@playwright/test";
 
+async function openMealDrawer(page) {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+  await page.getByTestId("add-first-meal").click();
+  await expect(page.locator("#mealDrawer")).toBeVisible();
+}
+
+async function completeFoodEntry(drawer, index, {
+  name,
+  amount,
+  form,
+  method,
+  preference
+}) {
+  const entry = drawer.locator("[data-food-entry]").nth(index);
+  await entry.getByLabel("食材名称").fill(name);
+  await entry.getByLabel("进食量").fill(amount);
+  await entry.getByLabel("食材形态").selectOption({ label: form });
+  await entry.getByLabel("进食方式").selectOption({ label: method });
+  await entry.getByRole("button", { name: preference, exact: true }).click();
+}
+
+async function readStoredMeal(page) {
+  return page.evaluate(async () => {
+    const request = indexedDB.open("feeding-observation-v1");
+    const db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = db.transaction(["meals", "foodEntries", "milkFeeds"], "readonly");
+    const getAll = (store) => new Promise((resolve, reject) => {
+      const read = transaction.objectStore(store).getAll();
+      read.onsuccess = () => resolve(read.result);
+      read.onerror = () => reject(read.error);
+    });
+    const [meals, entries, milkFeeds] = await Promise.all([
+      getAll("meals"), getAll("foodEntries"), getAll("milkFeeds")
+    ]);
+    db.close();
+    return { meals, entries, milkFeeds };
+  });
+}
+
 test("runtime sync configuration loads before the application shell", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => page.evaluate(() => typeof window.FEEDING_RUNTIME_CONFIG)).toBe("object");
@@ -18,8 +61,9 @@ test("empty shell replaces the legacy planner and starts on Today", async ({ pag
   await expect(page.locator("#page-today")).toHaveAttribute("data-active", "true");
   await expect(page.getByRole("button", { name: "记录第一餐" })).toBeVisible();
 
+  const visibleNav = page.locator(".desktop-nav:visible, .mobile-tab-bar:visible");
   for (const name of ["今天", "历史", "食材库", "设置"]) {
-    await expect(page.getByTestId(`desktop-nav-${name === "今天" ? "today" : name === "历史" ? "history" : name === "食材库" ? "foods" : "settings"}`)).toHaveAccessibleName(name);
+    await expect(visibleNav.getByRole("button", { name, exact: true })).toHaveAccessibleName(name);
   }
 });
 
@@ -110,4 +154,127 @@ test("mobile shell keeps visible controls at least 44px", async ({ page }, testI
       .map(({ label, box }) => `${label}: ${Math.round(box.width)}x${Math.round(box.height)}`),
   );
   expect(undersizedHistory).toEqual([]);
+});
+
+test("records a new food with observation defaults and complete food-level fields", async ({ page }) => {
+  await openMealDrawer(page);
+  const drawer = page.locator("#mealDrawer");
+  const firstEntry = drawer.locator("[data-food-entry]").first();
+
+  await firstEntry.getByLabel("食材名称").fill("南瓜");
+  await expect(drawer.getByLabel("餐食名称")).toHaveValue("南瓜");
+  await expect(firstEntry.getByLabel("新食材")).toBeChecked();
+  await expect(firstEntry.getByLabel("单独观察")).toBeChecked();
+  await expect(firstEntry.getByText("新食材", { exact: true }).first()).toBeVisible();
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+
+  await expect(drawer).toBeHidden();
+  const meal = page.getByTestId("today-meal-list").getByTestId("meal-sticker");
+  await expect(meal).toContainText("南瓜");
+  const stored = await readStoredMeal(page);
+  expect(stored.meals).toHaveLength(1);
+  expect(stored.entries).toHaveLength(1);
+  expect(stored.entries[0]).toMatchObject({
+    foodName: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢",
+    isNewSuggestion: true, observeIndividually: true
+  });
+});
+
+test("copies form defaults for another food and stops automatic titles after a manual edit", async ({ page }) => {
+  await openMealDrawer(page);
+  const drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("add-food-entry").click();
+  const secondEntry = drawer.locator("[data-food-entry]").nth(1);
+  await secondEntry.getByLabel("食材名称").fill("西兰花");
+
+  await expect(drawer.getByLabel("餐食名称")).toHaveValue("南瓜 + 西兰花");
+  await expect(secondEntry.getByLabel("食材形态")).toHaveValue("泥状");
+  await expect(secondEntry.getByLabel("进食方式")).toHaveValue("成人勺喂");
+  await secondEntry.getByLabel("食材形态").selectOption({ label: "条状/块状手指食物" });
+  await secondEntry.getByLabel("进食方式").selectOption({ label: "手抓吃" });
+
+  await drawer.getByLabel("餐食名称").fill("午餐");
+  await drawer.getByTestId("add-food-entry").click();
+  await drawer.locator("[data-food-entry]").nth(2).getByLabel("食材名称").fill("土豆");
+  await expect(drawer.getByLabel("餐食名称")).toHaveValue("午餐");
+});
+
+test("validates milk inline and renders its independent feed time", async ({ page }) => {
+  await openMealDrawer(page);
+  const drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByLabel("辅食时间").fill("09:10");
+  await drawer.getByText("关联瓶喂奶", { exact: true }).click();
+  await drawer.getByLabel("喂奶时间").fill("10:00");
+  await drawer.getByLabel("提供量").fill("90");
+  await drawer.getByLabel("摄入量").fill("120");
+  await drawer.getByTestId("save-meal").click();
+  await expect(drawer.getByText("摄入量不能大于提供量", { exact: true })).toBeVisible();
+  await expect(drawer).toBeVisible();
+
+  await drawer.getByLabel("提供量").fill("150");
+  await drawer.getByTestId("save-meal").click();
+  const meal = page.getByTestId("today-meal-list").getByTestId("meal-sticker");
+  await expect(meal).toContainText("09:10");
+  await expect(meal).toContainText("奶 10:00");
+  await expect(meal).toContainText("150 / 120 ml");
+});
+
+test("reloads a locally saved meal and saves another meal while offline", async ({ page, context }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+  const beforeReload = await readStoredMeal(page);
+  expect(beforeReload.meals).toHaveLength(1);
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+  const afterReload = await readStoredMeal(page);
+  expect(afterReload.meals).toHaveLength(1);
+  await expect(page.getByTestId("today-meal-list")).toContainText("南瓜");
+
+  await context.setOffline(true);
+  await page.getByTestId("add-meal-primary").click();
+  drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "西兰花", amount: "1 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "一般"
+  });
+  await drawer.getByTestId("save-meal").click();
+  await expect(page.getByTestId("today-meal-list")).toContainText("西兰花");
+  await expect(page.locator(".app-header > .sync-indicator")).toContainText("待同步 2 项");
+});
+
+test("edits a meal in place while preserving meal and entry ids", async ({ page }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+  const before = await readStoredMeal(page);
+
+  await page.getByRole("button", { name: /编辑南瓜/ }).click();
+  drawer = page.locator("#mealDrawer");
+  await drawer.locator("[data-food-entry]").first().getByLabel("进食量").fill("3 小勺");
+  await drawer.locator("[data-food-entry]").first().getByRole("button", { name: "很喜欢", exact: true }).click();
+  await drawer.getByTestId("save-meal").click();
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+
+  const after = await readStoredMeal(page);
+  expect(after.meals).toHaveLength(1);
+  expect(after.entries).toHaveLength(1);
+  expect(after.meals[0].id).toBe(before.meals[0].id);
+  expect(after.entries[0].id).toBe(before.entries[0].id);
+  expect(after.entries[0]).toMatchObject({ amount: "3 小勺", preference: "很喜欢" });
 });

@@ -1,26 +1,77 @@
+import {
+  FEEDING_METHODS,
+  FOOD_FORMS,
+  PREFERENCE_LEVELS,
+  createMealDraft,
+  defaultMealTitle,
+  normalizeFoodName,
+  selectFoodForEntry,
+  validateMealDraft
+} from "./js/domain.js";
+import {
+  getMealBundle,
+  listFoodSummaries,
+  listMealsByDateRange,
+  listPendingOperations,
+  openObservationDb,
+  saveMealBundle
+} from "./js/local-db.js";
+import { createSyncService } from "./js/supabase-sync.js";
+
 const PAGE_NAMES = {
   today: "今天",
   history: "历史",
   foods: "食材库",
-  settings: "设置",
+  settings: "设置"
 };
-
+const DRAWER_TRANSITION_MS = 180;
 const pagePanels = [...document.querySelectorAll("[data-page-panel]")];
 const pageTriggers = [...document.querySelectorAll("[data-page-target]")];
+const mealDrawer = document.querySelector("#mealDrawer");
+const mealForm = document.querySelector("#mealForm");
 const dialogOpeners = new WeakMap();
 const dialogCloseTimers = new WeakMap();
-const DRAWER_TRANSITION_MS = 180;
 let toastTimer = 0;
+let db;
+let syncService;
+let activeAccountId = "local";
+let mealDraft = null;
+let recentFoods = [];
+let recentByFood = new Map();
+let draftErrors = {};
+
+function createId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function localDate(now = new Date()) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function localTime(now = new Date()) {
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
 
 function setActivePage(pageId, { moveFocus = false } = {}) {
   const nextPage = PAGE_NAMES[pageId] ? pageId : "today";
-
   pagePanels.forEach((panel) => {
     const isActive = panel.dataset.pagePanel === nextPage;
     panel.hidden = !isActive;
     panel.dataset.active = String(isActive);
   });
-
   pageTriggers.forEach((trigger) => {
     const isActive = trigger.dataset.pageTarget === nextPage;
     trigger.classList.toggle("is-active", isActive);
@@ -29,37 +80,22 @@ function setActivePage(pageId, { moveFocus = false } = {}) {
       else trigger.removeAttribute("aria-current");
     }
   });
-
   document.title = `${PAGE_NAMES[nextPage]} · 辅食观察记录`;
   window.history.replaceState(null, "", `#page-${nextPage}`);
-
   if (moveFocus) {
     const heading = document.querySelector(`#page-${nextPage} h1`);
     heading?.setAttribute("tabindex", "-1");
     heading?.focus({ preventScroll: true });
   }
+  if (nextPage === "today" && db) renderTodayPage().catch(() => {});
 }
 
 function setCurrentDate() {
-  const today = new Date();
   const dateLabel = new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "long",
-  }).format(today);
+    year: "numeric", month: "long", day: "numeric", weekday: "long"
+  }).format(new Date());
   const dateLine = document.querySelector("#today-date");
   if (dateLine) dateLine.textContent = dateLabel.replace("星期", " · 星期");
-}
-
-function setMealDefaults() {
-  const now = new Date();
-  const localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-  const localTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  const dateInput = document.querySelector('#mealDrawer input[name="mealDate"]');
-  const timeInput = document.querySelector('#mealDrawer input[name="mealTime"]');
-  if (dateInput) dateInput.value = localDate;
-  if (timeInput) timeInput.value = localTime;
 }
 
 function openDialog(dialog, opener) {
@@ -92,12 +128,10 @@ function returnDialogFocus(dialog) {
 }
 
 function openDayDetail(opener) {
-  const mobileLayout = window.matchMedia("(max-width: 720px)").matches;
-  if (mobileLayout) {
+  if (window.matchMedia("(max-width: 720px)").matches) {
     openDialog(document.querySelector("#dayDetailDialog"), opener);
     return;
   }
-
   const detail = document.querySelector("#historyDayDetail");
   if (detail) {
     detail.setAttribute("tabindex", "-1");
@@ -110,13 +144,397 @@ function showToast(message) {
   const toast = document.querySelector("#statusToast");
   const output = document.querySelector("#toastMessage");
   if (!toast || !output) return;
-
   window.clearTimeout(toastTimer);
   output.textContent = message;
   toast.hidden = false;
-  toastTimer = window.setTimeout(() => {
-    toast.hidden = true;
-  }, 2600);
+  toastTimer = window.setTimeout(() => { toast.hidden = true; }, 2600);
+}
+
+function optionMarkup(options, selected) {
+  return ["<option value=\"\">请选择</option>", ...options.map((option) => (
+    `<option value="${escapeHtml(option)}"${option === selected ? " selected" : ""}>${escapeHtml(option)}</option>`
+  ))].join("");
+}
+
+function errorMarkup(key) {
+  const message = draftErrors[key] ?? "";
+  return `<span class="field-error" data-error-for="${key}"${message ? "" : " hidden"}>${escapeHtml(message)}</span>`;
+}
+
+function preferenceMarkup(entry, index) {
+  return PREFERENCE_LEVELS.map((level) => {
+    const selected = entry.preference === level;
+    return `<button type="button" data-entry-index="${index}" data-set-preference="${escapeHtml(level)}" aria-pressed="${selected}" class="${selected ? "is-selected" : ""}">${escapeHtml(level)}</button>`;
+  }).join("");
+}
+
+function foodSuggestionMarkup(index, query = "") {
+  const normalized = normalizeFoodName(query);
+  const exact = recentByFood.has(normalized);
+  const matching = recentFoods.filter((food) => !normalized || normalizeFoodName(food.name).includes(normalized));
+  const recent = matching.filter((food) => food.lastEntry).slice(0, 5);
+  const remaining = matching.filter((food) => !recent.includes(food));
+  const buttons = [
+    ...recent.map((food) => `<button type="button" data-entry-index="${index}" data-select-food="${escapeHtml(food.name)}"><span>${escapeHtml(food.name)}</span><small>最近用过</small></button>`),
+    ...remaining.map((food) => `<button type="button" data-entry-index="${index}" data-select-food="${escapeHtml(food.name)}"><span>${escapeHtml(food.name)}</span><small>食材库</small></button>`)
+  ];
+  if (normalized && !exact) {
+    buttons.push(`<button type="button" class="create-food-option" data-entry-index="${index}" data-select-food="${escapeHtml(query.trim())}"><span>新建食材“${escapeHtml(query.trim())}”</span><small>保留这个名称</small></button>`);
+  }
+  if (buttons.length === 0) buttons.push("<p>输入名称以新建食材</p>");
+  return buttons.join("");
+}
+
+function shouldShowAdvanced(entry) {
+  return entry.advancedOpen || entry.isNewSuggestion || entry.observeIndividually || entry.isSmooth === false || Boolean(entry.notes);
+}
+
+function renderMealEntries(draft = mealDraft) {
+  const container = document.querySelector("#mealEntries");
+  if (!container || !draft) return;
+  container.innerHTML = draft.entries.map((entry, index) => {
+    const advanced = shouldShowAdvanced(entry);
+    const foodNameKey = `entries.${index}.foodName`;
+    const amountKey = `entries.${index}.amount`;
+    const preferenceKey = `entries.${index}.preference`;
+    return `
+      <fieldset class="food-entry-shell" data-food-entry data-entry-id="${escapeHtml(entry.id)}">
+        <legend>食材 ${index + 1}</legend>
+        ${draft.entries.length > 1 ? `<button class="remove-food-button" type="button" data-remove-entry="${index}" aria-label="移除食材 ${index + 1}" title="移除食材">×</button>` : ""}
+        <label>食材名称
+          <input type="text" value="${escapeHtml(entry.foodName)}" data-entry-index="${index}" data-entry-field="foodName" data-field-key="${foodNameKey}" autocomplete="off" aria-label="食材名称" placeholder="例如：南瓜" aria-invalid="${Boolean(draftErrors[foodNameKey])}" />
+          ${errorMarkup(foodNameKey)}
+        </label>
+        <div class="food-suggestions" data-food-suggestions="${index}" hidden>${foodSuggestionMarkup(index, entry.foodName)}</div>
+        <div class="entry-status-line" aria-label="食材状态">
+          ${entry.isNewSuggestion ? '<span class="status-pill status-pill--actual"><span class="status-dot" aria-hidden="true"></span>新食材</span>' : '<span class="status-pill"><span class="status-dot" aria-hidden="true"></span>已有记录</span>'}
+          ${entry.observeIndividually ? '<span class="status-pill status-pill--corrected"><span class="status-dot" aria-hidden="true"></span>单独观察</span>' : ""}
+        </div>
+        <label>进食量
+          <input type="text" value="${escapeHtml(entry.amount)}" data-entry-index="${index}" data-entry-field="amount" data-field-key="${amountKey}" aria-label="进食量" placeholder="例如：2 小勺、半根" aria-invalid="${Boolean(draftErrors[amountKey])}" />
+          ${errorMarkup(amountKey)}
+        </label>
+        <div class="form-grid entry-form-grid">
+          <label>食材形态<select data-entry-index="${index}" data-entry-field="form" aria-label="食材形态">${optionMarkup(FOOD_FORMS, entry.form)}</select></label>
+          <label>进食方式<select data-entry-index="${index}" data-entry-field="method" aria-label="进食方式">${optionMarkup(FEEDING_METHODS, entry.method)}</select></label>
+        </div>
+        <fieldset class="choice-fieldset">
+          <legend>喜欢程度</legend>
+          <div class="preference-control" role="group" aria-label="喜欢程度">${preferenceMarkup(entry, index)}</div>
+          ${errorMarkup(preferenceKey)}
+        </fieldset>
+        <fieldset class="choice-fieldset">
+          <legend>进食顺利</legend>
+          <div class="segmented-control smooth-control" role="group" aria-label="进食顺利">
+            <button type="button" data-entry-index="${index}" data-set-smooth="true" aria-pressed="${entry.isSmooth !== false}" class="${entry.isSmooth !== false ? "is-selected" : ""}">顺利</button>
+            <button type="button" data-entry-index="${index}" data-set-smooth="false" aria-pressed="${entry.isSmooth === false}" class="${entry.isSmooth === false ? "is-selected" : ""}">不太顺利</button>
+          </div>
+        </fieldset>
+        ${advanced ? "" : `<button class="secondary-button entry-observation-button" type="button" data-show-observation="${index}">记录观察</button>`}
+        <div class="entry-advanced"${advanced ? "" : " hidden"}>
+          <div class="observation-toggles">
+            <label><input type="checkbox" data-entry-index="${index}" data-entry-field="isNewSuggestion"${entry.isNewSuggestion ? " checked" : ""} />新食材</label>
+            <label><input type="checkbox" data-entry-index="${index}" data-entry-field="observeIndividually"${entry.observeIndividually ? " checked" : ""} />单独观察</label>
+          </div>
+          <label>观察备注<textarea rows="2" data-entry-index="${index}" data-entry-field="notes" aria-label="观察备注" placeholder="可选，记录不太顺利或需要留意的情况">${escapeHtml(entry.notes)}</textarea></label>
+        </div>
+      </fieldset>`;
+  }).join("");
+}
+
+function updateAutomaticTitle() {
+  if (!mealDraft || mealDraft.titleTouched) return;
+  mealDraft.title = defaultMealTitle(mealDraft.entries);
+  const titleInput = mealForm?.elements.mealTitle;
+  if (titleInput) titleInput.value = mealDraft.title;
+}
+
+function entryFromNewDraft(entry, index) {
+  return {
+    ...entry,
+    id: entry.id ?? createId(),
+    foodName: entry.foodName ?? "",
+    amount: entry.amount ?? "",
+    form: entry.form ?? "",
+    method: entry.method ?? "",
+    preference: entry.preference ?? "",
+    isSmooth: entry.isSmooth ?? true,
+    isNewSuggestion: entry.isNewSuggestion ?? true,
+    observeIndividually: entry.observeIndividually ?? true,
+    notes: entry.notes ?? "",
+    sortOrder: index
+  };
+}
+
+async function openMealDrawer({ mealId = null, initialDate = null, opener = null } = {}) {
+  if (!db) return;
+  recentFoods = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId);
+  recentFoods.sort((left, right) => {
+    const leftRecent = `${left.lastEntry?.date ?? ""}T${left.lastEntry?.mealTime ?? ""}`;
+    const rightRecent = `${right.lastEntry?.date ?? ""}T${right.lastEntry?.mealTime ?? ""}`;
+    return rightRecent.localeCompare(leftRecent) || String(left.name).localeCompare(String(right.name), "zh-CN");
+  });
+  recentByFood = new Map(recentFoods.map((food) => [normalizeFoodName(food.name), food]));
+  draftErrors = {};
+
+  if (mealId) {
+    const bundle = await getMealBundle(db, mealId);
+    if (!bundle) return;
+    const titleTouched = bundle.meal.titleTouched ?? bundle.meal.title !== defaultMealTitle(bundle.entries);
+    mealDraft = {
+      ...bundle.meal,
+      entries: bundle.entries.map(entryFromNewDraft),
+      milkFeed: bundle.milkFeed ? { ...bundle.milkFeed } : null,
+      titleTouched,
+      editing: true
+    };
+  } else {
+    const now = new Date();
+    const created = createMealDraft(now, recentByFood);
+    mealDraft = {
+      ...created,
+      date: initialDate ?? created.date,
+      entries: created.entries.map(entryFromNewDraft),
+      titleTouched: false,
+      editing: false
+    };
+  }
+
+  document.querySelector("#meal-drawer-mode").textContent = mealDraft.editing ? "编辑记录" : "新增记录";
+  document.querySelector("#meal-drawer-title").textContent = mealDraft.editing ? "编辑这一餐" : "记录这一餐";
+  mealForm.elements.mealDate.value = mealDraft.date;
+  mealForm.elements.mealTime.value = mealDraft.mealTime;
+  mealForm.elements.mealTitle.value = mealDraft.title;
+  mealForm.elements.mealNotes.value = mealDraft.notes ?? "";
+  const milkSection = document.querySelector("#milkSection");
+  milkSection.open = Boolean(mealDraft.milkFeed);
+  mealForm.elements.milkTime.value = mealDraft.milkFeed?.feedTime ?? "";
+  mealForm.elements.milkOffered.value = mealDraft.milkFeed?.offeredMl ?? "";
+  mealForm.elements.milkConsumed.value = mealDraft.milkFeed?.consumedMl ?? "";
+  renderMealEntries();
+  renderStaticErrors();
+  openDialog(mealDrawer, opener);
+  window.requestAnimationFrame(() => mealForm.elements.mealDate.focus({ preventScroll: true }));
+}
+
+function resolveFoodSelection(index, displayName) {
+  const entry = mealDraft?.entries[index];
+  if (!entry) return;
+  const normalized = normalizeFoodName(displayName);
+  const selected = selectFoodForEntry(entry, displayName, recentByFood);
+  if (selected.isNewSuggestion) {
+    selected.foodName = String(displayName).trim();
+    selected.form = entry.form;
+    selected.method = entry.method;
+    selected.isNewSuggestion = entry.isNewSuggestion ?? true;
+    selected.observeIndividually = entry.observeIndividually ?? true;
+  } else {
+    selected.foodId = recentByFood.get(normalized)?.id;
+  }
+  mealDraft.entries[index] = entryFromNewDraft(selected, index);
+  updateAutomaticTitle();
+  renderMealEntries();
+}
+
+function addFoodEntry() {
+  syncStaticDraftFields();
+  const previous = mealDraft.entries.at(-1) ?? {};
+  mealDraft.entries.push(entryFromNewDraft({
+    foodName: "",
+    amount: "",
+    form: previous.form ?? "",
+    method: previous.method ?? "",
+    preference: "",
+    isSmooth: true,
+    isNewSuggestion: true,
+    observeIndividually: true,
+    notes: ""
+  }, mealDraft.entries.length));
+  updateAutomaticTitle();
+  renderMealEntries();
+  mealDrawer.querySelector("[data-food-entry]:last-child input[data-entry-field='foodName']")?.focus();
+}
+
+function renderStaticErrors() {
+  document.querySelectorAll("#mealForm [data-error-for]").forEach((output) => {
+    const message = draftErrors[output.dataset.errorFor] ?? "";
+    output.textContent = message;
+    output.hidden = !message;
+  });
+  for (const [name, key] of [["mealDate", "date"], ["mealTime", "mealTime"], ["milkOffered", "milkFeed.offeredMl"], ["milkConsumed", "milkFeed.consumedMl"]]) {
+    const field = mealForm.elements[name];
+    if (field) field.setAttribute("aria-invalid", String(Boolean(draftErrors[key])));
+  }
+}
+
+function syncStaticDraftFields() {
+  mealDraft.date = mealForm.elements.mealDate.value;
+  mealDraft.mealTime = mealForm.elements.mealTime.value;
+  mealDraft.title = mealForm.elements.mealTitle.value.trim();
+  mealDraft.notes = mealForm.elements.mealNotes.value.trim();
+  if (mealDraft.milkFeed) {
+    mealDraft.milkFeed.feedTime = mealForm.elements.milkTime.value;
+    mealDraft.milkFeed.offeredMl = mealForm.elements.milkOffered.value;
+    mealDraft.milkFeed.consumedMl = mealForm.elements.milkConsumed.value;
+  }
+  mealForm.querySelectorAll("[data-food-entry]").forEach((shell, index) => {
+    const entry = mealDraft.entries[index];
+    if (!entry) return;
+    for (const fieldName of ["foodName", "amount", "form", "method", "notes"]) {
+      const field = shell.querySelector(`[data-entry-field="${fieldName}"]`);
+      if (field) entry[fieldName] = field.value;
+    }
+    for (const fieldName of ["isNewSuggestion", "observeIndividually"]) {
+      const field = shell.querySelector(`[data-entry-field="${fieldName}"]`);
+      if (field) entry[fieldName] = field.checked;
+    }
+  });
+  if (!mealDraft.titleTouched) {
+    mealDraft.title = defaultMealTitle(mealDraft.entries);
+    mealForm.elements.mealTitle.value = mealDraft.title;
+  }
+}
+
+function mealBundleFromDraft() {
+  const timestamp = new Date().toISOString();
+  const mealId = mealDraft.id ?? createId();
+  const accountId = mealDraft.accountId ?? activeAccountId;
+  return {
+    meal: {
+      id: mealId,
+      accountId,
+      date: mealDraft.date,
+      mealTime: mealDraft.mealTime,
+      title: mealDraft.title || defaultMealTitle(mealDraft.entries),
+      titleTouched: mealDraft.titleTouched,
+      notes: mealDraft.notes,
+      version: mealDraft.version ?? 0,
+      createdAt: mealDraft.createdAt ?? timestamp,
+      updatedAt: timestamp
+    },
+    entries: mealDraft.entries.map((entry, index) => ({
+      ...entry,
+      id: entry.id ?? createId(),
+      mealId,
+      accountId,
+      foodName: String(entry.foodName).trim(),
+      amount: String(entry.amount).trim(),
+      sortOrder: index
+    })),
+    milkFeed: mealDraft.milkFeed ? {
+      ...mealDraft.milkFeed,
+      id: mealDraft.milkFeed.id ?? createId(),
+      mealId,
+      accountId,
+      offeredMl: mealDraft.milkFeed.offeredMl === "" ? null : Number(mealDraft.milkFeed.offeredMl),
+      consumedMl: mealDraft.milkFeed.consumedMl === "" ? null : Number(mealDraft.milkFeed.consumedMl)
+    } : null
+  };
+}
+
+async function saveMealFromDrawer(event) {
+  event?.preventDefault();
+  if (!mealDraft || !db) return;
+  syncStaticDraftFields();
+  draftErrors = {};
+  if (!mealDraft.date) draftErrors.date = "请选择日期";
+  if (!mealDraft.mealTime) draftErrors.mealTime = "请选择辅食时间";
+  const validation = validateMealDraft(mealDraft);
+  draftErrors = { ...draftErrors, ...validation.fieldErrors };
+  if (Object.keys(draftErrors).length > 0) {
+    renderMealEntries();
+    renderStaticErrors();
+    mealForm.querySelector('[aria-invalid="true"]')?.focus();
+    return;
+  }
+
+  const saveButton = mealForm.querySelector('[data-testid="save-meal"]');
+  saveButton.disabled = true;
+  try {
+    await saveMealBundle(db, mealBundleFromDraft());
+    await renderTodayPage();
+    await renderSyncStatus();
+    closeDialog(mealDrawer);
+    showToast("已保存餐食");
+    const syncState = syncService?.getState();
+    if (syncState?.accountId && navigator.onLine) syncService.syncNow().catch(() => {});
+  } catch (error) {
+    showToast("保存失败，请重试");
+    console.error(error);
+  } finally {
+    saveButton.disabled = false;
+  }
+}
+
+function milkValue(value) {
+  return value === null || value === undefined || value === "" ? "--" : escapeHtml(value);
+}
+
+function mealStickerMarkup(bundle) {
+  const { meal, entries, milkFeed } = bundle;
+  const foods = entries.map((entry) => entry.foodName).join("、") || meal.title;
+  const milk = milkFeed ? `
+    <span class="meal-milk">
+      <span>奶 ${escapeHtml(milkFeed.feedTime || "--:--")}</span>
+      <strong>${milkValue(milkFeed.offeredMl)} / ${milkValue(milkFeed.consumedMl)} ml</strong>
+      <small>提供 / 摄入</small>
+    </span>` : "";
+  return `
+    <button class="meal-sticker meal-sticker--actual meal-edit-button${milkFeed ? " has-milk" : ""}" type="button" data-testid="meal-sticker" data-open-meal-drawer data-meal-id="${escapeHtml(meal.id)}" aria-label="编辑${escapeHtml(meal.title || foods)}餐食">
+      <span class="meal-time">${escapeHtml(meal.mealTime)}</span>
+      <span class="meal-food"><strong>${escapeHtml(meal.title || foods)}</strong><span>${escapeHtml(foods)}</span></span>
+      ${milk}
+    </button>`;
+}
+
+function foodStatusMarkup(food) {
+  const statuses = [];
+  if (food.isNew) statuses.push("新食材");
+  if (food.observeIndividually) statuses.push("单独观察");
+  if (food.needsObservation) statuses.push("需观察");
+  if (food.isStable) statuses.push("已稳定");
+  const preference = food.lastEntry?.preference ? ` · 最近${food.lastEntry.preference}` : "";
+  return `<article class="today-food-item"><strong>${escapeHtml(food.name)}</strong><span>${escapeHtml(statuses.join(" · ") || "已有记录")}</span><small>已尝试 ${food.count} 次${escapeHtml(preference)}</small></article>`;
+}
+
+async function renderTodayPage() {
+  if (!db) return;
+  const today = localDate();
+  const meals = (await listMealsByDateRange(db, today, today)).filter((meal) => meal.accountId === activeAccountId);
+  const bundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  bundles.sort((left, right) => String(left.meal.mealTime).localeCompare(String(right.meal.mealTime)));
+  const empty = document.querySelector("#todayEmpty");
+  const timeline = document.querySelector("#todayTimeline");
+  const list = document.querySelector('[data-testid="today-meal-list"]');
+  empty.hidden = bundles.length > 0;
+  timeline.hidden = bundles.length === 0;
+  list.innerHTML = bundles.map(mealStickerMarkup).join("");
+
+  const foodIds = new Set(bundles.flatMap((bundle) => bundle.entries.map((entry) => entry.foodId).filter(Boolean)));
+  const foods = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId && foodIds.has(food.id));
+  const summary = document.querySelector("#todayFoodSummary");
+  summary.hidden = foods.length === 0;
+  summary.innerHTML = foods.map(foodStatusMarkup).join("");
+  const statusTitle = document.querySelector("#status-title");
+  if (statusTitle) statusTitle.textContent = foods.length ? "今天吃过的食材" : "食材状态";
+}
+
+async function renderSyncStatus(state = syncService?.getState()) {
+  if (!db) return;
+  const accountId = state?.accountId ?? activeAccountId;
+  const operations = await listPendingOperations(db, accountId);
+  const pendingMeals = new Set(operations.filter((operation) => operation.entityType === "meal").map((operation) => operation.entityId)).size;
+  let label = pendingMeals > 0 ? `待同步 ${pendingMeals} 项` : "仅本机";
+  if (state?.status === "syncing") label = "同步中";
+  if (state?.status === "synced") label = "已同步";
+  if (state?.status === "failed") label = pendingMeals > 0 ? `同步失败 · 待同步 ${pendingMeals} 项` : "同步失败";
+  document.querySelectorAll(".sync-indicator").forEach((indicator) => {
+    indicator.dataset.syncState = state?.status ?? "local_only";
+    indicator.setAttribute("aria-label", `同步状态：${label}`);
+    const labelNode = indicator.querySelector("span:last-child");
+    if (labelNode) labelNode.textContent = label;
+  });
+  document.querySelector("#syncStatus").textContent = label;
 }
 
 pageTriggers.forEach((trigger) => {
@@ -129,23 +547,22 @@ pageTriggers.forEach((trigger) => {
 document.addEventListener("click", (event) => {
   const mealOpener = event.target.closest("[data-open-meal-drawer]");
   if (mealOpener) {
-    setMealDefaults();
-    openDialog(document.querySelector("#mealDrawer"), mealOpener);
+    openMealDrawer({ mealId: mealOpener.dataset.mealId || null, opener: mealOpener }).catch((error) => {
+      console.error(error);
+      showToast("无法打开餐食记录");
+    });
     return;
   }
-
   const dayOpener = event.target.closest("[data-open-day-detail]");
   if (dayOpener) {
     openDayDetail(dayOpener);
     return;
   }
-
   const namedDialogOpener = event.target.closest("[data-open-dialog]");
   if (namedDialogOpener) {
     openDialog(document.getElementById(namedDialogOpener.dataset.openDialog), namedDialogOpener);
     return;
   }
-
   const closeButton = event.target.closest("[data-close-dialog]");
   if (closeButton) closeDialog(closeButton.closest("dialog"));
 });
@@ -167,7 +584,7 @@ document.querySelectorAll("dialog").forEach((dialog) => {
   });
 });
 
-document.querySelectorAll(".segmented-control").forEach((control) => {
+document.querySelectorAll(".segmented-control:not(.smooth-control)").forEach((control) => {
   control.addEventListener("click", (event) => {
     const next = event.target.closest("button");
     if (!next) return;
@@ -179,11 +596,150 @@ document.querySelectorAll(".segmented-control").forEach((control) => {
   });
 });
 
-setCurrentDate();
-setActivePage("today");
-
-window.observationShell = Object.freeze({
-  setActivePage,
-  openDialog,
-  showToast,
+mealDrawer.addEventListener("input", (event) => {
+  if (!mealDraft) return;
+  const field = event.target;
+  const staticErrorKeys = {
+    mealDate: "date",
+    mealTime: "mealTime",
+    milkOffered: "milkFeed.offeredMl",
+    milkConsumed: "milkFeed.consumedMl"
+  };
+  if (staticErrorKeys[field.name]) delete draftErrors[staticErrorKeys[field.name]];
+  if (field.name === "mealTitle") {
+    mealDraft.title = field.value;
+    mealDraft.titleTouched = true;
+    return;
+  }
+  if (field.name === "mealNotes") mealDraft.notes = field.value;
+  if (!field.dataset.entryField) return;
+  const index = Number(field.dataset.entryIndex);
+  const entry = mealDraft.entries[index];
+  entry[field.dataset.entryField] = field.value;
+  if (field.dataset.fieldKey) delete draftErrors[field.dataset.fieldKey];
+  if (field.dataset.entryField === "foodName") {
+    entry.normalizedFoodName = normalizeFoodName(field.value);
+    updateAutomaticTitle();
+    const suggestions = mealDrawer.querySelector(`[data-food-suggestions="${index}"]`);
+    suggestions.innerHTML = foodSuggestionMarkup(index, field.value);
+    suggestions.hidden = false;
+  }
 });
+
+mealDrawer.addEventListener("focusin", (event) => {
+  if (event.target.dataset.entryField !== "foodName") return;
+  const index = Number(event.target.dataset.entryIndex);
+  const suggestions = mealDrawer.querySelector(`[data-food-suggestions="${index}"]`);
+  suggestions.innerHTML = foodSuggestionMarkup(index, event.target.value);
+  suggestions.hidden = false;
+});
+
+mealDrawer.addEventListener("change", (event) => {
+  if (!mealDraft) return;
+  const field = event.target;
+  if (field.dataset.entryField) {
+    const index = Number(field.dataset.entryIndex);
+    if (field.dataset.entryField === "foodName") return;
+    mealDraft.entries[index][field.dataset.entryField] = field.type === "checkbox" ? field.checked : field.value;
+    if (field.type === "checkbox") renderMealEntries();
+  }
+});
+
+mealDrawer.addEventListener("click", (event) => {
+  if (!mealDraft) return;
+  const add = event.target.closest('[data-testid="add-food-entry"]');
+  if (add) {
+    addFoodEntry();
+    return;
+  }
+  const remove = event.target.closest("[data-remove-entry]");
+  if (remove) {
+    mealDraft.entries.splice(Number(remove.dataset.removeEntry), 1);
+    mealDraft.entries = mealDraft.entries.map(entryFromNewDraft);
+    updateAutomaticTitle();
+    renderMealEntries();
+    return;
+  }
+  const selectFood = event.target.closest("[data-select-food]");
+  if (selectFood) {
+    resolveFoodSelection(Number(selectFood.dataset.entryIndex), selectFood.dataset.selectFood);
+    return;
+  }
+  const preference = event.target.closest("[data-set-preference]");
+  if (preference) {
+    const index = Number(preference.dataset.entryIndex);
+    mealDraft.entries[index].preference = preference.dataset.setPreference;
+    delete draftErrors[`entries.${index}.preference`];
+    const control = preference.closest(".preference-control");
+    control.querySelectorAll("button").forEach((button) => {
+      const selected = button === preference;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    const error = preference.closest(".choice-fieldset").querySelector(".field-error");
+    if (error) {
+      error.textContent = "";
+      error.hidden = true;
+    }
+    return;
+  }
+  const smooth = event.target.closest("[data-set-smooth]");
+  if (smooth) {
+    const index = Number(smooth.dataset.entryIndex);
+    const isSmooth = smooth.dataset.setSmooth === "true";
+    mealDraft.entries[index].isSmooth = isSmooth;
+    const control = smooth.closest(".smooth-control");
+    control.querySelectorAll("button").forEach((button) => {
+      const selected = button === smooth;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    if (!isSmooth) {
+      const shell = smooth.closest("[data-food-entry]");
+      shell.querySelector(".entry-advanced").hidden = false;
+      shell.querySelector("[data-show-observation]")?.remove();
+    }
+    return;
+  }
+  const showObservation = event.target.closest("[data-show-observation]");
+  if (showObservation) {
+    mealDraft.entries[Number(showObservation.dataset.showObservation)].advancedOpen = true;
+    renderMealEntries();
+  }
+});
+
+document.querySelector("#milkSection").addEventListener("toggle", (event) => {
+  if (!mealDraft || !event.currentTarget.open || mealDraft.milkFeed) return;
+  const enteredTime = mealForm.elements.milkTime.value;
+  mealDraft.milkFeed = { id: createId(), feedTime: enteredTime || localTime(), offeredMl: "", consumedMl: "" };
+  mealForm.elements.milkTime.value = mealDraft.milkFeed.feedTime;
+});
+
+mealForm.addEventListener("submit", saveMealFromDrawer);
+
+async function initializeApp() {
+  setCurrentDate();
+  setActivePage("today");
+  db = await openObservationDb();
+  syncService = createSyncService({
+    db,
+    onStateChange: (state) => {
+      activeAccountId = state.accountId ?? "local";
+      renderSyncStatus(state).catch(() => {});
+    },
+    onDataChange: () => renderTodayPage().catch(() => {})
+  });
+  await renderTodayPage();
+  await syncService.initialize();
+  await renderSyncStatus();
+  document.body.dataset.appReady = "true";
+}
+
+initializeApp().catch((error) => {
+  console.error(error);
+  showToast("本地记录暂时无法读取");
+  document.body.dataset.appReady = "error";
+});
+
+window.observationShell = Object.freeze({ setActivePage, openDialog, showToast });
+window.observationApp = Object.freeze({ openMealDrawer, renderMealEntries, saveMealFromDrawer, renderTodayPage });
