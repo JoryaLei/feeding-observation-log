@@ -416,7 +416,6 @@ async function openMealDrawer({ mealId = null, initialDate = null, opener = null
 }
 
 function resolveFoodSelection(index, displayName, { render = true } = {}) {
-  if (render) syncStaticDraftFields();
   const entry = mealDraft?.entries[index];
   if (!entry) return;
   const normalized = normalizeFoodName(displayName);
@@ -1319,7 +1318,7 @@ mealDrawer.addEventListener("change", (event) => {
   if (field.dataset.entryField) {
     const index = Number(field.dataset.entryIndex);
     if (field.dataset.entryField === "foodName") {
-      resolveFoodSelection(index, field.value);
+      resolveFoodSelection(index, mealDraft.entries[index].foodName);
       return;
     }
     mealDraft.entries[index][field.dataset.entryField] = field.type === "checkbox" ? field.checked : field.value;
