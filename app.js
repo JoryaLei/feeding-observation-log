@@ -10,6 +10,7 @@ import {
   validateMealDraft
 } from "./js/domain.js";
 import {
+  ACCOUNT_SYNC_MODE,
   clearAccountLocalData,
   exportAccountData,
   getMealBundle,
@@ -40,6 +41,8 @@ let toastTimer = 0;
 let db;
 let syncService;
 let activeAccountId = "local";
+let authenticatedAccountId = null;
+let accountUiRevision = 0;
 let mealDraft = null;
 let recentFoods = [];
 let recentByFood = new Map();
@@ -48,10 +51,11 @@ let historyView = "month";
 let historyCursor = new Date();
 let historyBundles = [];
 let selectedHistoryDate = null;
-let pendingDeleteMealId = null;
+let pendingDeleteMeal = null;
 let foodSummaries = [];
 let selectedFoodId = null;
-let selectedConflictId = null;
+let selectedFoodContext = null;
+let selectedConflict = null;
 let pendingDataAction = null;
 const activeFoodFilters = new Set();
 
@@ -183,10 +187,65 @@ function returnDialogFocus(dialog) {
   if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
 }
 
+function currentAccountContext() {
+  return {
+    accountId: activeAccountId,
+    authenticatedAccountId,
+    revision: accountUiRevision
+  };
+}
+
+function isCurrentAccountContext(context) {
+  return Boolean(context)
+    && context.accountId === activeAccountId
+    && context.authenticatedAccountId === authenticatedAccountId
+    && context.revision === accountUiRevision;
+}
+
+function closeDialogImmediately(dialog) {
+  if (!(dialog instanceof HTMLDialogElement)) return;
+  const pendingClose = dialogCloseTimers.get(dialog);
+  if (pendingClose) window.clearTimeout(pendingClose);
+  dialogCloseTimers.delete(dialog);
+  dialogOpeners.delete(dialog);
+  dialog.classList.remove("is-closing");
+  if (dialog.open) dialog.close();
+}
+
+function clearAccountScopedUi() {
+  document.querySelector('[data-testid="today-meal-list"]')?.replaceChildren();
+  document.querySelector("#todayFoodSummary")?.replaceChildren();
+  document.querySelector('[data-testid="history-calendar"]')?.replaceChildren();
+  document.querySelector('[data-testid="history-week-timeline"]')?.replaceChildren();
+  document.querySelector("#historyDayDetail [data-day-detail-content]")?.replaceChildren();
+  document.querySelector("#dayDetailDialog [data-day-detail-content]")?.replaceChildren();
+  document.querySelector("#foodLibraryGrid")?.replaceChildren();
+}
+
+function invalidateAccountUiState() {
+  accountUiRevision += 1;
+  for (const dialog of document.querySelectorAll("dialog")) closeDialogImmediately(dialog);
+  mealDraft = null;
+  recentFoods = [];
+  recentByFood = new Map();
+  draftErrors = {};
+  historyBundles = [];
+  selectedHistoryDate = null;
+  pendingDeleteMeal = null;
+  foodSummaries = [];
+  selectedFoodId = null;
+  selectedFoodContext = null;
+  selectedConflict = null;
+  pendingDataAction = null;
+  clearAccountScopedUi();
+}
+
 async function openDayDetail(date, opener) {
   if (!date || !db) return;
+  const accountContext = currentAccountContext();
   selectedHistoryDate = date;
-  await renderDayDetail(date);
+  await renderDayDetail(date, accountContext);
+  if (!isCurrentAccountContext(accountContext)) return;
   document.querySelectorAll("[data-history-date]").forEach((cell) => {
     cell.classList.toggle("calendar-cell--selected", cell.dataset.historyDate === date);
   });
@@ -366,7 +425,10 @@ function entryFromNewDraft(entry, index) {
 
 async function openMealDrawer({ mealId = null, initialDate = null, opener = null } = {}) {
   if (!db) return;
-  recentFoods = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId);
+  const accountContext = currentAccountContext();
+  const loadedFoods = (await listFoodSummaries(db)).filter((food) => food.accountId === accountContext.accountId);
+  if (!isCurrentAccountContext(accountContext)) return;
+  recentFoods = loadedFoods;
   recentFoods.sort((left, right) => {
     const leftRecent = `${left.lastEntry?.date ?? ""}T${left.lastEntry?.mealTime ?? ""}`;
     const rightRecent = `${right.lastEntry?.date ?? ""}T${right.lastEntry?.mealTime ?? ""}`;
@@ -377,13 +439,14 @@ async function openMealDrawer({ mealId = null, initialDate = null, opener = null
 
   if (mealId) {
     const bundle = await getMealBundle(db, mealId);
-    if (!bundle) return;
+    if (!isCurrentAccountContext(accountContext) || !bundle || bundle.meal.accountId !== accountContext.accountId) return;
     const titleTouched = bundle.meal.titleTouched ?? bundle.meal.title !== defaultMealTitle(bundle.entries);
     mealDraft = {
       ...bundle.meal,
       entries: bundle.entries.map(entryFromNewDraft),
       milkFeed: bundle.milkFeed ? { ...bundle.milkFeed } : null,
       titleTouched,
+      accountUiRevision: accountContext.revision,
       editing: true
     };
   } else {
@@ -391,6 +454,8 @@ async function openMealDrawer({ mealId = null, initialDate = null, opener = null
     const created = createMealDraft(now, recentByFood);
     mealDraft = {
       ...created,
+      accountId: accountContext.accountId,
+      accountUiRevision: accountContext.revision,
       date: initialDate ?? created.date,
       entries: created.entries.map(entryFromNewDraft),
       titleTouched: false,
@@ -513,6 +578,19 @@ function ensureMilkDraft() {
   mealForm.elements.milkTime.value = feedTime;
 }
 
+function removeMilkDraft() {
+  if (!mealDraft) return;
+  mealDraft.milkFeed = null;
+  for (const fieldName of ["milkTime", "milkOffered", "milkConsumed"]) {
+    mealForm.elements[fieldName].value = "";
+  }
+  for (const errorKey of ["milkFeed.feedTime", "milkFeed.offeredMl", "milkFeed.consumedMl"]) {
+    delete draftErrors[errorKey];
+  }
+  renderStaticErrors();
+  document.querySelector("#milkSection").open = false;
+}
+
 function mealBundleFromDraft() {
   const timestamp = new Date().toISOString();
   const mealId = mealDraft.id ?? createId();
@@ -553,6 +631,11 @@ function mealBundleFromDraft() {
 async function saveMealFromDrawer(event) {
   event?.preventDefault();
   if (!mealDraft || !db) return;
+  if (mealDraft.accountId !== activeAccountId || mealDraft.accountUiRevision !== accountUiRevision) {
+    closeDialogImmediately(mealDrawer);
+    showToast("账号已变化，请重新打开餐食记录");
+    return;
+  }
   syncStaticDraftFields();
   resolveTypedExistingFoods();
   draftErrors = {};
@@ -622,9 +705,11 @@ function foodStatusMarkup(food) {
 
 async function renderTodayPage() {
   if (!db) return;
+  const accountContext = currentAccountContext();
   const today = localDate();
-  const meals = (await listMealsByDateRange(db, today, today)).filter((meal) => meal.accountId === activeAccountId);
+  const meals = (await listMealsByDateRange(db, today, today)).filter((meal) => meal.accountId === accountContext.accountId);
   const bundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  if (!isCurrentAccountContext(accountContext)) return;
   bundles.sort((left, right) => String(left.meal.mealTime).localeCompare(String(right.meal.mealTime)));
   const empty = document.querySelector("#todayEmpty");
   const timeline = document.querySelector("#todayTimeline");
@@ -634,7 +719,8 @@ async function renderTodayPage() {
   list.innerHTML = bundles.map(mealStickerMarkup).join("");
 
   const foodIds = new Set(bundles.flatMap((bundle) => bundle.entries.map((entry) => entry.foodId).filter(Boolean)));
-  const foods = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId && foodIds.has(food.id));
+  const foods = (await listFoodSummaries(db)).filter((food) => food.accountId === accountContext.accountId && foodIds.has(food.id));
+  if (!isCurrentAccountContext(accountContext)) return;
   const summary = document.querySelector("#todayFoodSummary");
   summary.hidden = foods.length === 0;
   summary.innerHTML = foods.map(foodStatusMarkup).join("");
@@ -676,7 +762,10 @@ function linkedMealMarkup(entry) {
 
 export async function renderFoodLibrary() {
   if (!db) return;
-  foodSummaries = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId);
+  const accountContext = currentAccountContext();
+  const summaries = (await listFoodSummaries(db)).filter((food) => food.accountId === accountContext.accountId);
+  if (!isCurrentAccountContext(accountContext)) return;
+  foodSummaries = summaries;
   const query = normalizeFoodName(document.querySelector('[data-testid="food-search"]')?.value);
   const visible = foodSummaries.filter((food) => (
     (!query || normalizeFoodName(food.name).includes(query))
@@ -694,8 +783,9 @@ export async function renderFoodLibrary() {
 
 export function openFoodDetail(foodId, opener) {
   const food = foodSummaries.find((candidate) => candidate.id === foodId);
-  if (!food) return;
+  if (!food || food.accountId !== activeAccountId) return;
   selectedFoodId = food.id;
+  selectedFoodContext = currentAccountContext();
   document.querySelector("#food-detail-title").textContent = food.name;
   document.querySelector("#foodDetailEvidence").innerHTML = `
     <dl class="food-detail-evidence">
@@ -716,7 +806,11 @@ export function openFoodDetail(foodId, opener) {
 
 async function saveFoodFlags(event) {
   event.preventDefault();
-  if (!selectedFoodId) return;
+  if (!selectedFoodId || !isCurrentAccountContext(selectedFoodContext)) {
+    closeDialogImmediately(document.querySelector("#foodDetailDrawer"));
+    showToast("账号已变化，请重新打开食材详情");
+    return;
+  }
   const form = event.currentTarget;
   const flags = Object.fromEntries(["isNew", "observeIndividually", "needsObservation", "isStable"].map((flag) => [flag, form.elements[flag].checked]));
   await setFoodFlags(db, selectedFoodId, flags);
@@ -726,6 +820,8 @@ async function saveFoodFlags(event) {
 }
 
 function safeSyncNotice(state) {
+  if (state?.reason === ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE) return "云端记录已删除。本机副本不会自动上传；重新启用后才会上传。";
+  if (state?.reason === ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED) return "云端删除结果未确认。为避免误上传，本机同步已暂停。";
   if (state?.pendingSessionSwitch) return "另一个账号正在等待切换。请先同步或导出本机记录，再清除本机记录后继续。";
   if (state?.reason === "pending_operations" || state?.reason === "session_account_mismatch") return "先同步或导出本机记录，再切换账号。";
   if (state?.reason === "local_data_conflict") return "本机记录与该账号已有数据无法自动合并，请先导出本机记录。";
@@ -735,13 +831,19 @@ function safeSyncNotice(state) {
 
 export async function renderSettings(state = syncService?.getState()) {
   if (!db || !syncService) return;
+  const accountContext = currentAccountContext();
   const configured = syncService.isConfigured();
   const accountId = state?.accountId;
   const pending = await listPendingOperations(db, accountId ?? "local");
+  if (!isCurrentAccountContext(accountContext)) return;
+  const localArchive = state?.reason === ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE
+    || state?.reason === ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED;
   document.querySelector("#accountIdentity").textContent = state?.pendingSessionSwitch
     ? (state?.email ? `当前本机记录：${state.email}` : "当前本机记录待处理")
     : (state?.email || (accountId && accountId !== "local" ? "已登录" : "未登录"));
-  document.querySelector("#syncDescription").textContent = state?.pendingSessionSwitch
+  document.querySelector("#syncDescription").textContent = localArchive
+    ? "本机副本继续可用，新的记录也只保存在本机。重新启用后会把当前本机副本上传到这个账号。"
+    : state?.pendingSessionSwitch
     ? "当前本机记录仍保留在原账号下；完成处理后会继续切换。"
     : configured
     ? "登录后自动同步；离线记录会在网络恢复后继续上传。"
@@ -749,17 +851,19 @@ export async function renderSettings(state = syncService?.getState()) {
   const authButton = document.querySelector('[data-testid="auth-open"]');
   authButton.hidden = !configured || Boolean(accountId && accountId !== "local");
   const syncButton = document.querySelector('[data-testid="sync-now"]');
-  const canSync = configured && Boolean(accountId) && accountId !== "local" && !state?.pendingSessionSwitch;
+  const authenticatedMatches = Boolean(accountId) && state?.authenticatedAccountId === accountId;
+  const canSync = configured && Boolean(accountId) && accountId !== "local" && !state?.pendingSessionSwitch && authenticatedMatches;
   syncButton.disabled = false;
   syncButton.dataset.canSync = String(canSync);
+  syncButton.dataset.syncAction = localArchive ? "resume" : "sync";
   syncButton.setAttribute("aria-disabled", String(!canSync));
-  syncButton.textContent = pending.length ? `立即同步（${pending.length}）` : "立即同步";
+  syncButton.textContent = localArchive ? "重新启用云端同步" : pending.length ? `立即同步（${pending.length}）` : "立即同步";
   const signOutButton = document.querySelector('[data-testid="sign-out"]');
   signOutButton.hidden = !accountId || accountId === "local";
   const notice = document.querySelector("#accountNotice");
   notice.textContent = safeSyncNotice(state);
   notice.hidden = !notice.textContent;
-  document.querySelector('[data-confirm-data-action="cloud"]').disabled = !configured || !accountId || accountId === "local" || Boolean(state?.pendingSessionSwitch);
+  document.querySelector('[data-confirm-data-action="cloud"]').disabled = !configured || !accountId || accountId === "local" || Boolean(state?.pendingSessionSwitch) || !authenticatedMatches;
 }
 
 export function openAuthDialog(opener) {
@@ -813,11 +917,11 @@ async function exportActiveData() {
 }
 
 function openDataAction(action, opener) {
-  pendingDataAction = action;
+  pendingDataAction = { action, ...currentAccountContext() };
   const isCloud = action === "cloud";
   document.querySelector("#data-action-title").textContent = isCloud ? "删除云端数据？" : "清除本机数据？";
   document.querySelector("#dataActionDescription").textContent = isCloud
-    ? "只删除当前账号的云端记录。本机副本会保留，除非你随后单独清除。"
+    ? "只删除当前账号的云端记录。本机副本会保留并暂停上传，直到你明确重新启用云端同步。"
     : "只清除当前账号在这台设备上的记录和待同步队列，不会删除云端数据。建议先导出。";
   document.querySelector("#dataActionPrompt").textContent = `请输入“${isCloud ? "删除云端记录" : "清除本机记录"}”`;
   document.querySelector("#dataActionForm").reset();
@@ -828,8 +932,16 @@ function openDataAction(action, opener) {
 async function submitDataAction(event) {
   event.preventDefault();
   const form = event.currentTarget;
-  const phrase = pendingDataAction === "cloud" ? "删除云端记录" : "清除本机记录";
+  const actionContext = pendingDataAction;
+  const phrase = actionContext?.action === "cloud" ? "删除云端记录" : "清除本机记录";
   const error = document.querySelector("#dataActionError");
+  if (!actionContext || !isCurrentAccountContext(actionContext)) {
+    pendingDataAction = null;
+    form.reset();
+    error.textContent = "账号已变化，请关闭后重新打开此操作";
+    error.hidden = false;
+    return;
+  }
   if (form.elements.confirmation.value.trim() !== phrase) {
     error.textContent = `请输入“${phrase}”后继续`;
     error.hidden = false;
@@ -838,12 +950,27 @@ async function submitDataAction(event) {
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
   try {
-    if (pendingDataAction === "cloud") {
-      const result = await syncService.deleteCloudData();
-      if (result?.status === "failed" || result?.status === "pending") throw new Error("Cloud deletion was not accepted");
-      showToast("云端记录已删除；本机副本仍保留");
+    const guard = await syncService.validateAccountContext(actionContext, {
+      requireActiveSession: actionContext.action === "cloud"
+    });
+    if (!guard.allowed || !isCurrentAccountContext(actionContext)) {
+      pendingDataAction = null;
+      form.reset();
+      error.textContent = "账号状态已变化，请关闭后重新确认";
+      error.hidden = false;
+      return;
+    }
+    if (actionContext.action === "cloud") {
+      const result = await syncService.deleteCloudData(actionContext);
+      if (result?.status === "pending") throw new Error("Cloud deletion was not accepted");
+      if (result?.status === "failed") {
+        closeDialog(document.querySelector("#dataActionDialog"));
+        showToast("删除结果未确认；本机同步已暂停");
+        return;
+      }
+      showToast("云端记录已删除；本机副本已转为仅本机保存");
     } else {
-      await clearAccountLocalData(db, activeAccountId);
+      await clearAccountLocalData(db, actionContext.accountId);
       const state = await syncService.resumeAuthenticatedSession();
       await Promise.all([
         renderTodayPage(),
@@ -854,6 +981,7 @@ async function submitDataAction(event) {
       ]);
       showToast("当前账号的本机记录已清除");
     }
+    pendingDataAction = null;
     closeDialog(document.querySelector("#dataActionDialog"));
   } catch {
     error.textContent = "操作暂时无法完成，请稍后重试";
@@ -863,27 +991,92 @@ async function submitDataAction(event) {
   }
 }
 
-function conflictVersionMarkup(label, bundle) {
+function conflictTimestamp(value) {
+  if (!value) return "未记录修改时间";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "未记录修改时间";
+  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeStyle: "short" }).format(date);
+}
+
+function mealConflictEntryMarkup(entry) {
+  const smooth = entry.isSmooth === false ? "不太顺利" : "顺利";
+  return `<li>
+    <strong>${escapeHtml(entry.foodName || "未命名食材")}</strong>
+    <dl>
+      <div><dt>进食量</dt><dd>${escapeHtml(entry.amount || "未记录")}</dd></div>
+      <div><dt>形态</dt><dd>${escapeHtml(entry.form || "未记录")}</dd></div>
+      <div><dt>方式</dt><dd>${escapeHtml(entry.method || "未记录")}</dd></div>
+      <div><dt>喜欢程度</dt><dd>${escapeHtml(entry.preference || "未记录")}</dd></div>
+      <div><dt>进食情况</dt><dd>${smooth}</dd></div>
+      <div><dt>观察备注</dt><dd>${escapeHtml(entry.notes || "无")}</dd></div>
+    </dl>
+  </li>`;
+}
+
+function mealConflictVersionMarkup(label, bundle) {
   const meal = bundle?.meal ?? {};
-  const foods = (bundle?.entries ?? []).map((entry) => entry.foodName).filter(Boolean).join("、") || "未记录食材";
-  const timestamp = meal.updatedAt ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeStyle: "short" }).format(new Date(meal.updatedAt)) : "未记录修改时间";
-  return `<section><h3>${label}</h3><p><strong>${escapeHtml(meal.title || "未命名餐食")}</strong></p><p>${escapeHtml(meal.date || "")} ${escapeHtml(meal.mealTime || "")}</p><p>${escapeHtml(foods)}</p><p>修改于 ${escapeHtml(timestamp)}</p></section>`;
+  const entries = bundle?.entries ?? [];
+  const milkFeed = bundle?.milkFeed ?? null;
+  const milk = milkFeed
+    ? `喂奶 ${escapeHtml(milkFeed.feedTime || "未记录时间")} · 提供 ${milkValue(milkFeed.offeredMl)} ml · 摄入 ${milkValue(milkFeed.consumedMl)} ml`
+    : "未记录关联奶量";
+  return `<section>
+    <h3>${label}</h3>
+    <p><strong>${escapeHtml(meal.title || "未命名餐食")}</strong></p>
+    <p>${escapeHtml(meal.date || "未记录日期")} · ${escapeHtml(meal.mealTime || "未记录时间")}</p>
+    <ol class="conflict-entry-list">${entries.length ? entries.map(mealConflictEntryMarkup).join("") : "<li>未记录食材</li>"}</ol>
+    <p class="conflict-milk">${milk}</p>
+    <p>餐食备注：${escapeHtml(meal.notes || "无")}</p>
+    <p>修改于 ${escapeHtml(conflictTimestamp(meal.updatedAt))}</p>
+  </section>`;
+}
+
+function foodConflictVersionMarkup(label, food) {
+  const flags = [
+    food?.isNew && "新食材",
+    food?.observeIndividually && "单独观察",
+    food?.needsObservation && "需观察",
+    food?.isStable && "已稳定"
+  ].filter(Boolean).join(" · ") || "未设置状态";
+  return `<section>
+    <h3>${label}</h3>
+    <p><strong>${escapeHtml(food?.name || "未命名食材")}</strong></p>
+    <p>${escapeHtml(flags)}</p>
+    <p>修改于 ${escapeHtml(conflictTimestamp(food?.updatedAt))}</p>
+  </section>`;
 }
 
 export function renderConflictDialog(conflict, opener) {
   if (!conflict) return;
-  selectedConflictId = conflict.id || conflict.sourceMealId;
-  document.querySelector("#conflictVersions").innerHTML = `${conflictVersionMarkup("本机版本", conflict.local)}${conflictVersionMarkup("云端版本", conflict.remote)}`;
+  const entityType = conflict.entityType === "food" ? "food" : "meal";
+  const accountContext = currentAccountContext();
+  if (conflict.accountId && conflict.accountId !== accountContext.accountId) return;
+  selectedConflict = {
+    id: conflict.id || conflict.sourceMealId || conflict.sourceFoodId,
+    entityType,
+    ...accountContext
+  };
+  document.querySelector("#conflict-title").textContent = entityType === "food" ? "选择要保留的食材状态" : "选择要保留的餐食版本";
+  document.querySelector("#conflictDescription").textContent = entityType === "food"
+    ? "两个设备修改了同一食材状态。请选择一个版本，处理后同步才会继续。"
+    : "两个设备修改了同一餐。请逐项比较后选择一个版本，另一个版本不会静默覆盖。";
+  const versionMarkup = entityType === "food" ? foodConflictVersionMarkup : mealConflictVersionMarkup;
+  document.querySelector("#conflictVersions").innerHTML = `${versionMarkup("本机版本", conflict.local)}${versionMarkup("云端版本", conflict.remote)}`;
   openDialog(document.querySelector("#conflictDialog"), opener);
 }
 
 async function resolveConflict(choice) {
-  if (!selectedConflictId) return;
+  const conflictContext = selectedConflict;
+  if (!conflictContext || !isCurrentAccountContext(conflictContext)) {
+    closeDialogImmediately(document.querySelector("#conflictDialog"));
+    showToast("账号已变化，请重新打开冲突处理");
+    return;
+  }
   document.querySelectorAll("[data-conflict-choice]").forEach((button) => { button.disabled = true; });
   try {
-    await syncService.resolveMealConflict(selectedConflictId, choice);
+    await syncService.resolveConflict(conflictContext.id, choice);
     closeDialog(document.querySelector("#conflictDialog"));
-    selectedConflictId = null;
+    selectedConflict = null;
     showToast("冲突版本已确认");
   } catch {
     showToast("冲突暂时无法处理，请稍后重试");
@@ -893,8 +1086,9 @@ async function resolveConflict(choice) {
 }
 
 async function openPendingConflict(opener) {
+  const accountContext = currentAccountContext();
   const [conflict] = await syncService.listConflicts();
-  if (conflict) renderConflictDialog(conflict, opener);
+  if (conflict && isCurrentAccountContext(accountContext)) renderConflictDialog(conflict, opener);
 }
 
 function calendarMealStickerMarkup(meal, date) {
@@ -1023,14 +1217,16 @@ function detailMealMarkup(bundle) {
     </article>`;
 }
 
-async function bundlesForDate(date) {
-  const meals = (await listMealsByDateRange(db, date, date)).filter((meal) => meal.accountId === activeAccountId);
+async function bundlesForDate(date, accountContext = currentAccountContext()) {
+  const meals = (await listMealsByDateRange(db, date, date)).filter((meal) => meal.accountId === accountContext.accountId);
   const bundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  if (!isCurrentAccountContext(accountContext)) return [];
   return bundles.sort((left, right) => String(left.meal.mealTime).localeCompare(String(right.meal.mealTime)));
 }
 
-async function renderDayDetail(date) {
-  const bundles = await bundlesForDate(date);
+async function renderDayDetail(date, accountContext = currentAccountContext()) {
+  const bundles = await bundlesForDate(date, accountContext);
+  if (!isCurrentAccountContext(accountContext)) return;
   const title = displayDate(date, { weekday: true });
   const markup = bundles.length
     ? `<div class="day-detail-list">${bundles.map(detailMealMarkup).join("")}</div>`
@@ -1054,9 +1250,12 @@ function resetDayDetail() {
 
 async function renderHistoryPage() {
   if (!db) return;
+  const accountContext = currentAccountContext();
   const bounds = historyView === "month" ? monthBounds(historyCursor) : weekBounds(historyCursor);
-  const meals = (await listMealsByDateRange(db, bounds.start, bounds.end)).filter((meal) => meal.accountId === activeAccountId);
-  historyBundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  const meals = (await listMealsByDateRange(db, bounds.start, bounds.end)).filter((meal) => meal.accountId === accountContext.accountId);
+  const bundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  if (!isCurrentAccountContext(accountContext)) return;
+  historyBundles = bundles;
   const monthView = document.querySelector("#historyMonthView");
   const weekView = document.querySelector("#historyWeekView");
   monthView.hidden = historyView !== "month";
@@ -1079,14 +1278,15 @@ async function renderHistoryPage() {
     next.title = "下一周";
     renderWeekTimeline(historyBundles);
   }
-  if (selectedHistoryDate) await renderDayDetail(selectedHistoryDate);
+  if (selectedHistoryDate) await renderDayDetail(selectedHistoryDate, accountContext);
   else resetDayDetail();
 }
 
 async function openDeleteMealConfirmation(mealId, opener) {
+  const accountContext = currentAccountContext();
   const bundle = await getMealBundle(db, mealId);
-  if (!bundle) return;
-  pendingDeleteMealId = mealId;
+  if (!isCurrentAccountContext(accountContext) || !bundle || bundle.meal.accountId !== accountContext.accountId) return;
+  pendingDeleteMeal = { mealId, ...accountContext };
   const title = bundle.meal.title || bundle.entries.map((entry) => entry.foodName).join("、") || "未命名餐食";
   document.querySelector("#delete-meal-title").textContent = `删除${title}？`;
   document.querySelector("#delete-meal-description").textContent = `${displayDate(bundle.meal.date)} · 餐食和关联的食材、奶量记录会一起删除。`;
@@ -1094,13 +1294,20 @@ async function openDeleteMealConfirmation(mealId, opener) {
 }
 
 async function confirmDeleteMeal() {
-  if (!pendingDeleteMealId || !db) return;
+  const deleteContext = pendingDeleteMeal;
+  if (!deleteContext || !db) return;
+  if (!isCurrentAccountContext(deleteContext)) {
+    pendingDeleteMeal = null;
+    closeDialogImmediately(document.querySelector("#deleteMealDialog"));
+    showToast("账号已变化，请重新打开删除确认");
+    return;
+  }
   const confirmButton = document.querySelector("[data-confirm-delete-meal]");
   confirmButton.disabled = true;
   try {
-    const deleted = await softDeleteMealBundle(db, pendingDeleteMealId);
+    const deleted = await softDeleteMealBundle(db, deleteContext.mealId);
     if (!deleted) return;
-    pendingDeleteMealId = null;
+    pendingDeleteMeal = null;
     await renderTodayPage();
     await renderHistoryPage();
     await renderSyncStatus();
@@ -1118,10 +1325,14 @@ async function confirmDeleteMeal() {
 
 async function renderSyncStatus(state = syncService?.getState()) {
   if (!db) return;
+  const accountContext = currentAccountContext();
   const accountId = state?.accountId ?? activeAccountId;
   const operations = await listPendingOperations(db, accountId);
+  if (!isCurrentAccountContext(accountContext)) return;
   const pendingMeals = new Set(operations.filter((operation) => operation.entityType === "meal").map((operation) => operation.entityId)).size;
   let label = pendingMeals > 0 ? `待同步 ${pendingMeals} 项` : "仅保存在这台设备";
+  if (state?.reason === ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE) label = "本机保留 · 云端已删除";
+  if (state?.reason === ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED) label = "本机保留 · 同步已暂停";
   if (state?.status === "syncing") label = "同步中";
   if (state?.status === "synced") label = "已同步";
   if (state?.status === "failed") label = pendingMeals > 0 ? `同步失败 · 待同步 ${pendingMeals} 项` : "同步失败";
@@ -1357,6 +1568,11 @@ mealDrawer.addEventListener("click", (event) => {
     renderMealEntries();
     return;
   }
+  const removeMilk = event.target.closest("[data-remove-milk]");
+  if (removeMilk) {
+    removeMilkDraft();
+    return;
+  }
   const selectFood = event.target.closest("[data-select-food]");
   if (selectFood) {
     resolveFoodSelection(Number(selectFood.dataset.entryIndex), selectFood.dataset.selectFood);
@@ -1406,14 +1622,6 @@ mealDrawer.addEventListener("click", (event) => {
   }
 });
 
-const milkSection = document.querySelector("#milkSection");
-milkSection.querySelector("summary").addEventListener("click", () => {
-  if (!milkSection.open) ensureMilkDraft();
-});
-milkSection.addEventListener("toggle", (event) => {
-  if (event.currentTarget.open) ensureMilkDraft();
-});
-
 mealForm.addEventListener("submit", saveMealFromDrawer);
 document.querySelector("#foodFlagsForm").addEventListener("submit", saveFoodFlags);
 document.querySelector("#authForm").addEventListener("submit", submitAuth);
@@ -1426,14 +1634,43 @@ document.querySelector('[data-testid="sync-now"]').addEventListener("click", (ev
     showToast(syncService.isConfigured() ? "请先登录后再同步" : "当前仅保存在这台设备");
     return;
   }
-  syncService.syncNow().then((state) => {
+  const accountContext = currentAccountContext();
+  const action = event.currentTarget.dataset.syncAction === "resume"
+    ? syncService.resumeCloudSync(accountContext)
+    : syncService.syncNow();
+  action.then((state) => {
     if (state?.status === "conflict") return openPendingConflict(event.currentTarget);
     return renderSettings(state);
   }).catch(() => showToast("同步暂时无法完成"));
 });
 document.querySelector('[data-testid="sign-out"]').addEventListener("click", () => {
-  syncService.signOut().then((state) => renderSettings(state)).catch(() => showToast("退出登录暂时无法完成"));
+  syncService.signOut().then((state) => Promise.all([
+    renderTodayPage(), renderHistoryPage(), renderFoodLibrary(), renderSyncStatus(state), renderSettings(state)
+  ])).catch(() => showToast("退出登录暂时无法完成"));
 });
+
+function refreshAccountUi(state = syncService?.getState()) {
+  return Promise.all([
+    renderTodayPage(),
+    renderHistoryPage(),
+    renderFoodLibrary(),
+    renderSyncStatus(state),
+    renderSettings(state)
+  ]);
+}
+
+function handleSyncStateChange(state) {
+  const nextAccountId = state.accountId ?? "local";
+  const nextAuthenticatedAccountId = state.authenticatedAccountId ?? null;
+  const identityChanged = nextAccountId !== activeAccountId || nextAuthenticatedAccountId !== authenticatedAccountId;
+  activeAccountId = nextAccountId;
+  authenticatedAccountId = nextAuthenticatedAccountId;
+  if (identityChanged) invalidateAccountUiState();
+  refreshAccountUi(state).catch(() => {});
+  if (state.status === "conflict") {
+    openPendingConflict(document.querySelector('[data-testid="sync-now"]')).catch(() => {});
+  }
+}
 
 async function initializeApp() {
   setCurrentDate();
@@ -1442,12 +1679,8 @@ async function initializeApp() {
   syncService = createSyncService({
     db,
     client: globalThis.FEEDING_SYNC_CLIENT ?? null,
-    onStateChange: (state) => {
-      activeAccountId = state.accountId ?? "local";
-      Promise.all([renderSyncStatus(state), renderSettings(state)]).catch(() => {});
-      if (state.status === "conflict") openPendingConflict(document.querySelector('[data-testid="sync-now"]')).catch(() => {});
-    },
-    onDataChange: () => Promise.all([renderTodayPage(), renderHistoryPage(), renderFoodLibrary(), renderSettings()]).catch(() => {})
+    onStateChange: handleSyncStateChange,
+    onDataChange: () => refreshAccountUi().catch(() => {})
   });
   await renderTodayPage();
   await syncService.initialize();

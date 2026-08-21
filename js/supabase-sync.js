@@ -1,10 +1,17 @@
 import {
+  ACCOUNT_SYNC_MODE,
   acknowledgeOperation,
   claimLocalDataForAccount,
-  listMealConflicts,
+  confirmAccountCloudDeletion,
+  getAccountSyncMode,
   listPendingOperations,
+  listSyncConflicts,
+  prepareAccountForCloudReupload,
   reconcileRemoteChanges,
+  resolveStoredFoodConflict,
   resolveStoredMealConflict,
+  saveFoodConflict,
+  suspendAccountSyncAfterCloudDelete,
   saveMealConflict
 } from "./local-db.js";
 import { canSwitchAccount, normalizeSyncResponse } from "./sync-queue.js";
@@ -41,6 +48,7 @@ export function createSyncService({
   let supabase = client;
   let activeAccountId = accountId;
   let activeEmail = null;
+  let authenticatedAccountId = null;
   let pendingSessionAccountId = null;
   let status = configured(runtimeConfig) || client ? "pending" : "local_only";
   let detail = null;
@@ -54,6 +62,7 @@ export function createSyncService({
       status,
       accountId: activeAccountId,
       ...(activeEmail ? { email: activeEmail } : {}),
+      ...(authenticatedAccountId ? { authenticatedAccountId } : {}),
       ...(pendingSessionAccountId ? { pendingSessionSwitch: true } : {}),
       ...detail
     };
@@ -134,6 +143,8 @@ export function createSyncService({
 
   async function applyAuthenticatedSession(session) {
     const nextAccountId = session?.user?.id ?? null;
+    const authenticatedAccountChanged = authenticatedAccountId !== nextAccountId;
+    authenticatedAccountId = nextAccountId;
     if (!nextAccountId) {
       const result = await applyAccount(null);
       if (!activeAccountId) {
@@ -141,6 +152,7 @@ export function createSyncService({
         pendingSessionAccountId = null;
         emit(status, detail);
       }
+      if (activeAccountId && authenticatedAccountChanged) emit(status, detail);
       return result;
     }
 
@@ -156,7 +168,7 @@ export function createSyncService({
     const nextEmail = session?.user?.email ?? null;
     const emailChanged = activeEmail !== nextEmail;
     activeEmail = nextEmail;
-    if (clearedPendingSessionSwitch || emailChanged) {
+    if (clearedPendingSessionSwitch || emailChanged || authenticatedAccountChanged) {
       emit(status, detail);
     }
     return result;
@@ -210,6 +222,11 @@ export function createSyncService({
     if (!sessionAccountId || !accountResult?.allowed || !activeAccountId) return currentState();
     if (sessionAccountId !== activeAccountId) return emit("pending", { reason: "session_account_mismatch", canRetry: true });
 
+    const syncMode = await getAccountSyncMode(db, activeAccountId);
+    if (syncMode !== ACCOUNT_SYNC_MODE.ENABLED) {
+      return emit("local_only", { reason: syncMode });
+    }
+
     emit("syncing");
     const operations = await listPendingOperations(db, activeAccountId);
     for (const operation of operations) {
@@ -227,13 +244,21 @@ export function createSyncService({
         continue;
       }
       if (normalized.kind === "conflict") {
-        const remote = remoteMealBundle(normalized.remote);
-        if (operation.entityType !== "meal" || !remote) {
-          return scheduleRetry(new Error("The remote conflict does not include a meal snapshot"));
+        if (operation.entityType === "meal") {
+          const remote = remoteMealBundle(normalized.remote);
+          if (!remote) return scheduleRetry(new Error("The remote conflict does not include a meal snapshot"));
+          await saveMealConflict(db, operation, remote);
+        } else if (operation.entityType === "food" && normalized.remote?.id) {
+          await saveFoodConflict(db, operation, normalized.remote);
+        } else {
+          return scheduleRetry(new Error("The remote conflict does not include a recoverable snapshot"));
         }
-        await saveMealConflict(db, operation, remote);
         onDataChange();
-        return emit("conflict", { conflictMealId: operation.entityId, canRetry: true });
+        return emit("conflict", {
+          conflictEntityType: operation.entityType,
+          conflictEntityId: operation.entityId,
+          canRetry: true
+        });
       }
       return scheduleRetry(new Error(normalized.error));
     }
@@ -291,6 +316,8 @@ export function createSyncService({
     const { error } = await activeClient.auth.signOut();
     if (error) throw error;
     activeEmail = null;
+    authenticatedAccountId = null;
+    pendingSessionAccountId = null;
     activeAccountId = null;
     return emit("pending", { reason: "sign_in_required" });
   }
@@ -302,12 +329,81 @@ export function createSyncService({
     return syncNow();
   }
 
-  async function deleteCloudData() {
+  async function resolveFoodConflict(id, choice) {
+    if (!activeAccountId) return emit("pending", { reason: "sign_in_required" });
+    await resolveStoredFoodConflict(db, activeAccountId, id, choice);
+    onDataChange();
+    return syncNow();
+  }
+
+  async function resolveConflict(id, choice) {
+    const conflicts = activeAccountId ? await listSyncConflicts(db, activeAccountId) : [];
+    const conflict = conflicts.find((entry) => entry.id === id || entry.sourceMealId === id || entry.sourceFoodId === id);
+    if (!conflict) throw new Error("Unknown sync conflict");
+    return conflict.entityType === "food"
+      ? resolveFoodConflict(conflict.id, choice)
+      : resolveMealConflict(conflict.id, choice);
+  }
+
+  async function validateAccountContext(context, { requireActiveSession = false } = {}) {
+    if (!context || context.accountId !== activeAccountId) return { allowed: false, reason: "account_changed" };
+    const activeClient = await ensureClient();
+    if (!activeClient) {
+      const allowed = !requireActiveSession && context.authenticatedAccountId == null;
+      return allowed ? { allowed: true } : { allowed: false, reason: "session_changed" };
+    }
+    const { data, error } = await activeClient.auth.getSession();
+    if (error) throw error;
+    const session = data?.session ?? null;
+    await applyAuthenticatedSession(session);
+    const sessionAccountId = session?.user?.id ?? null;
+    if (context.accountId !== activeAccountId || context.authenticatedAccountId !== sessionAccountId) {
+      return { allowed: false, reason: "account_changed" };
+    }
+    if (requireActiveSession && (sessionAccountId !== activeAccountId || pendingSessionAccountId)) {
+      return { allowed: false, reason: "session_account_mismatch" };
+    }
+    return { allowed: true };
+  }
+
+  async function deleteCloudData(context) {
+    if (syncInFlight) await syncInFlight;
     const activeClient = await ensureClient();
     if (!activeClient || !activeAccountId) return emit("pending", { reason: "sign_in_required" });
-    const { data, error } = await activeClient.rpc("delete_my_cloud_data");
-    if (error) return scheduleRetry(error);
+    const guard = await validateAccountContext(context, { requireActiveSession: true });
+    if (!guard.allowed) return emit("pending", { reason: guard.reason, canRetry: true });
+    const deletionAccountId = activeAccountId;
+    await suspendAccountSyncAfterCloudDelete(db, deletionAccountId);
+    onDataChange();
+    let response;
+    try {
+      response = await activeClient.rpc("delete_my_cloud_data");
+    } catch {
+      emit("local_only", { reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED });
+      return { status: "failed", reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED };
+    }
+    const { data, error } = response ?? {};
+    if (error) {
+      emit("local_only", { reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED });
+      return { status: "failed", reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED };
+    }
+    try {
+      await confirmAccountCloudDeletion(db, deletionAccountId);
+    } catch {
+      emit("local_only", { reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED });
+      return { status: "failed", reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED };
+    }
+    emit("local_only", { reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE });
     return data;
+  }
+
+  async function resumeCloudSync(context = currentState()) {
+    const guard = await validateAccountContext(context, { requireActiveSession: true });
+    if (!guard.allowed) return emit("pending", { reason: guard.reason, canRetry: true });
+    await prepareAccountForCloudReupload(db, activeAccountId);
+    onDataChange();
+    emit("pending", { reason: "ready_to_sync" });
+    return syncNow();
   }
 
   return {
@@ -321,10 +417,14 @@ export function createSyncService({
       const result = await applyAccount(nextAccountId);
       return result?.allowed && !result.unchanged ? syncNow() : result;
     },
+    validateAccountContext,
     resolveMealConflict,
+    resolveFoodConflict,
+    resolveConflict,
     deleteCloudData,
     deleteMyCloudData: deleteCloudData,
-    listConflicts: () => activeAccountId ? listMealConflicts(db, activeAccountId) : Promise.resolve([]),
+    resumeCloudSync,
+    listConflicts: () => activeAccountId ? listSyncConflicts(db, activeAccountId) : Promise.resolve([]),
     isConfigured: () => configured(runtimeConfig) || Boolean(supabase),
     getState: currentState,
     dispose() {

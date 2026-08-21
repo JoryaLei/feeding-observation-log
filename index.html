@@ -239,6 +239,7 @@
             <label>提供量<input type="number" min="0" step="1" name="milkOffered" aria-label="提供量" inputmode="numeric" /><span class="field-suffix">ml</span><span class="field-error" data-error-for="milkFeed.offeredMl"></span></label>
             <label>摄入量<input type="number" min="0" step="1" name="milkConsumed" aria-label="摄入量" inputmode="numeric" /><span class="field-suffix">ml</span><span class="field-error" data-error-for="milkFeed.consumedMl"></span></label>
           </div>
+          <button class="text-danger-button remove-milk-button" type="button" data-remove-milk>不记录这次奶量</button>
         </details>
         <div class="dialog-actions">
           <button class="secondary-button" type="button" data-close-dialog>取消</button>
@@ -314,7 +315,7 @@
         <div><p>同步冲突</p><h2 id="conflict-title">选择要保留的餐食版本</h2></div>
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭冲突弹窗" title="关闭">×</button>
       </div>
-      <p>两个设备修改了同一餐。请选择一个版本，另一个版本不会静默覆盖。</p>
+      <p id="conflictDescription">两个设备修改了同一餐。请选择一个版本，另一个版本不会静默覆盖。</p>
       <div class="conflict-versions" id="conflictVersions"></div>
       <div class="dialog-actions">
         <button class="secondary-button" type="button" data-conflict-choice="keep-remote">保留云端版本</button>
@@ -356,6 +357,6 @@
     <div class="sr-only" id="syncStatus" role="status" aria-live="polite">仅保存在这台设备</div>
 
     <script src="./runtime-config.js"></script>
-    <script type="module" src="./app.js?v=9"></script>
+    <script type="module" src="./app.js?v=10"></script>
   </body>
 </html>

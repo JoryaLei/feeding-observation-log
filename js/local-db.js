@@ -3,6 +3,11 @@ import { enqueueOperation } from "./sync-queue.js";
 
 const DATABASE_NAME = "feeding-observation-v1";
 const DATABASE_VERSION = 1;
+export const ACCOUNT_SYNC_MODE = Object.freeze({
+  ENABLED: "enabled",
+  LOCAL_ARCHIVE: "local_archive_after_cloud_delete",
+  LOCAL_ARCHIVE_UNCONFIRMED: "local_archive_cloud_delete_unconfirmed"
+});
 let lastOperationTimestamp = 0;
 
 function requestResult(request) {
@@ -47,6 +52,15 @@ function sameOperation(left, right) {
 
 function ensureChildOwnership(meal, entry) {
   return { ...entry, mealId: meal.id, accountId: meal.accountId };
+}
+
+function accountSyncSettingId(accountId) {
+  return `account-sync-mode:${accountId}`;
+}
+
+async function accountSyncEnabled(transaction, accountId) {
+  const setting = await requestResult(transaction.objectStore("settings").get(accountSyncSettingId(accountId)));
+  return !setting || setting.mode === ACCOUNT_SYNC_MODE.ENABLED;
 }
 
 async function readAll(storeOrIndex, query) {
@@ -138,7 +152,7 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
   const meal = bundle?.meal;
   if (!meal?.id || !meal.accountId) throw new Error("A meal id and accountId are required");
 
-  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "foods", "syncOperations"], "readwrite");
+  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "foods", "settings", "syncOperations"], "readwrite");
   const completion = transactionResult(transaction);
   try {
     const mealStore = transaction.objectStore("meals");
@@ -171,7 +185,7 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
     }
     if (milkFeed) milkFeeds.put(milkFeed);
 
-    if (enqueue) {
+    if (enqueue && await accountSyncEnabled(transaction, persistedMeal.accountId)) {
       for (const food of newFoods) {
         await replaceEntityOperation(transaction, {
           id: createId(),
@@ -204,7 +218,7 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
 }
 
 export async function softDeleteMealBundle(db, mealId, { enqueue = true } = {}) {
-  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "syncOperations"], "readwrite");
+  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "settings", "syncOperations"], "readwrite");
   const completion = transactionResult(transaction);
   try {
     const meals = transaction.objectStore("meals");
@@ -228,7 +242,7 @@ export async function softDeleteMealBundle(db, mealId, { enqueue = true } = {}) 
     for (const entry of deletedEntries) foodEntries.put(entry);
     for (const milkFeed of deletedMilkFeeds) milkFeeds.put(milkFeed);
 
-    if (enqueue) {
+    if (enqueue && await accountSyncEnabled(transaction, deletedMeal.accountId)) {
       await replaceEntityOperation(transaction, {
         id: createId(),
         accountId: deletedMeal.accountId,
@@ -273,7 +287,9 @@ export async function getMealBundle(db, mealId) {
   if (!meal || meal.deletedAt) return null;
   return {
     meal,
-    entries: entries.filter((entry) => !entry.deletedAt),
+    entries: entries
+      .filter((entry) => !entry.deletedAt)
+      .sort((left, right) => Number(left.sortOrder ?? left.position ?? 0) - Number(right.sortOrder ?? right.position ?? 0) || String(left.id).localeCompare(String(right.id))),
     milkFeed: milkFeeds.find((milkFeed) => !milkFeed.deletedAt) ?? null
   };
 }
@@ -306,7 +322,7 @@ export async function listFoodSummaries(db) {
 }
 
 export async function setFoodFlags(db, foodId, flags) {
-  const transaction = db.transaction(["foods", "syncOperations"], "readwrite");
+  const transaction = db.transaction(["foods", "settings", "syncOperations"], "readwrite");
   const completion = transactionResult(transaction);
   try {
     const foods = transaction.objectStore("foods");
@@ -314,16 +330,18 @@ export async function setFoodFlags(db, foodId, flags) {
     if (!food) throw new Error(`Unknown food: ${foodId}`);
     const updatedFood = { ...food, ...flags, updatedAt: now() };
     foods.put(updatedFood);
-    await replaceEntityOperation(transaction, {
-      id: createId(),
-      accountId: updatedFood.accountId,
-      entityType: "food",
-      entityId: updatedFood.id,
-      kind: "update",
-      payload: updatedFood,
-      expectedVersion: food.version ?? 0,
-      createdAt: operationTimestamp()
-    });
+    if (await accountSyncEnabled(transaction, updatedFood.accountId)) {
+      await replaceEntityOperation(transaction, {
+        id: createId(),
+        accountId: updatedFood.accountId,
+        entityType: "food",
+        entityId: updatedFood.id,
+        kind: "update",
+        payload: updatedFood,
+        expectedVersion: food.version ?? 0,
+        createdAt: operationTimestamp()
+      });
+    }
     await completion;
   } catch (error) {
     try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
@@ -348,6 +366,124 @@ export async function replacePendingOperations(db, accountId, operations) {
     for (const operation of existing) store.delete(operation.id);
     for (const operation of operations ?? []) store.put({ ...operation, accountId });
     await completion;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function getAccountSyncMode(db, accountId) {
+  if (!accountId) return ACCOUNT_SYNC_MODE.ENABLED;
+  const transaction = db.transaction("settings", "readonly");
+  const setting = await requestResult(transaction.objectStore("settings").get(accountSyncSettingId(accountId)));
+  await transactionResult(transaction);
+  return setting?.mode ?? ACCOUNT_SYNC_MODE.ENABLED;
+}
+
+export async function suspendAccountSyncAfterCloudDelete(db, accountId, { confirmed = false } = {}) {
+  if (!accountId || accountId === "local") throw new Error("An authenticated account is required for cloud deletion");
+  const transaction = db.transaction(["settings", "syncOperations", "conflicts"], "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const mode = confirmed ? ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE : ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED;
+    transaction.objectStore("settings").put({
+      id: accountSyncSettingId(accountId),
+      accountId,
+      mode,
+      updatedAt: now()
+    });
+    for (const storeName of ["syncOperations", "conflicts"]) {
+      const store = transaction.objectStore(storeName);
+      const records = await readAll(store.index("accountId"), accountId);
+      for (const record of records) store.delete(record.id);
+    }
+    await completion;
+    return mode;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function confirmAccountCloudDeletion(db, accountId) {
+  const transaction = db.transaction("settings", "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    transaction.objectStore("settings").put({
+      id: accountSyncSettingId(accountId),
+      accountId,
+      mode: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE,
+      updatedAt: now()
+    });
+    await completion;
+    return ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function prepareAccountForCloudReupload(db, accountId) {
+  if (!accountId || accountId === "local") throw new Error("An authenticated account is required for cloud upload");
+  const storeNames = ["meals", "foodEntries", "milkFeeds", "foods", "settings", "syncOperations", "conflicts"];
+  const transaction = db.transaction(storeNames, "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const [meals, entries, milkFeeds, foods, operations, conflicts] = await Promise.all([
+      readAll(transaction.objectStore("meals")),
+      readAll(transaction.objectStore("foodEntries")),
+      readAll(transaction.objectStore("milkFeeds")),
+      readAll(transaction.objectStore("foods")),
+      readAll(transaction.objectStore("syncOperations").index("accountId"), accountId),
+      readAll(transaction.objectStore("conflicts").index("accountId"), accountId)
+    ]);
+    const operationStore = transaction.objectStore("syncOperations");
+    for (const operation of operations) operationStore.delete(operation.id);
+    for (const conflict of conflicts) transaction.objectStore("conflicts").delete(conflict.id);
+
+    const activeFoods = foods.filter((food) => food.accountId === accountId && !food.deletedAt);
+    for (const food of activeFoods) {
+      operationStore.put({
+        id: createId(),
+        accountId,
+        entityType: "food",
+        entityId: food.id,
+        kind: "create",
+        payload: food,
+        expectedVersion: 0,
+        createdAt: operationTimestamp()
+      });
+    }
+
+    const activeMeals = meals.filter((meal) => meal.accountId === accountId && !meal.deletedAt);
+    for (const meal of activeMeals) {
+      const mealEntries = entries
+        .filter((entry) => entry.accountId === accountId && entry.mealId === meal.id && !entry.deletedAt)
+        .sort((left, right) => Number(left.sortOrder ?? left.position ?? 0) - Number(right.sortOrder ?? right.position ?? 0) || String(left.id).localeCompare(String(right.id)));
+      const milkFeed = milkFeeds.find((feed) => feed.accountId === accountId && feed.mealId === meal.id && !feed.deletedAt) ?? null;
+      operationStore.put({
+        id: createId(),
+        accountId,
+        entityType: "meal",
+        entityId: meal.id,
+        kind: "create",
+        payload: { meal, entries: mealEntries, milkFeed },
+        expectedVersion: 0,
+        createdAt: operationTimestamp()
+      });
+    }
+
+    transaction.objectStore("settings").put({
+      id: accountSyncSettingId(accountId),
+      accountId,
+      mode: ACCOUNT_SYNC_MODE.ENABLED,
+      updatedAt: now()
+    });
+    await completion;
+    return { foods: activeFoods.length, meals: activeMeals.length };
   } catch (error) {
     try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
     await completion.catch(() => {});
@@ -467,6 +603,7 @@ export async function saveMealConflict(db, operation, remoteBundle) {
       id: `conflict-${operation.id}`,
       operationId: operation.id,
       accountId: operation.accountId,
+      entityType: "meal",
       sourceMealId: local.meal.id,
       local,
       remote: remoteBundle,
@@ -482,12 +619,39 @@ export async function saveMealConflict(db, operation, remoteBundle) {
   }
 }
 
-export async function listMealConflicts(db, accountId) {
+export async function saveFoodConflict(db, operation, remoteFood) {
+  const local = operation.payload;
+  if (!local?.id || !remoteFood?.id) throw new Error("Complete local and remote foods are required for conflict storage");
+  const transaction = db.transaction("conflicts", "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    transaction.objectStore("conflicts").put({
+      id: `conflict-${operation.id}`,
+      operationId: operation.id,
+      accountId: operation.accountId,
+      entityType: "food",
+      sourceFoodId: local.id,
+      local,
+      remote: remoteFood,
+      createdAt: now(),
+      updatedAt: now()
+    });
+    await completion;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
+export async function listSyncConflicts(db, accountId) {
   const transaction = db.transaction("conflicts", "readonly");
   const conflicts = await readAll(transaction.objectStore("conflicts").index("accountId"), accountId);
   await transactionResult(transaction);
   return conflicts.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)) || String(left.id).localeCompare(String(right.id)));
 }
+
+export const listMealConflicts = listSyncConflicts;
 
 export async function reconcileRemoteChanges(db, accountId, remote) {
   const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "foods"], "readwrite");
@@ -504,9 +668,12 @@ export async function reconcileRemoteChanges(db, accountId, remote) {
       const store = transaction.objectStore(storeName);
       for (const entity of entities ?? []) {
         if (!entity?.id || entity.accountId !== accountId) continue;
-        const existing = await requestResult(store.get(entity.id));
-        if (hasNewerVersion(entity, existing)) {
-          store.put(entity);
+        const normalizedEntity = storeName === "foodEntries"
+          ? { ...entity, sortOrder: entity.sortOrder ?? entity.position ?? 0 }
+          : entity;
+        const existing = await requestResult(store.get(normalizedEntity.id));
+        if (hasNewerVersion(normalizedEntity, existing)) {
+          store.put(normalizedEntity);
           changed += 1;
         }
       }
@@ -583,6 +750,49 @@ export async function resolveStoredMealConflict(db, accountId, conflictIdOrMealI
   }
 }
 
+export async function resolveStoredFoodConflict(db, accountId, conflictIdOrFoodId, choice) {
+  if (choice !== "keep-local" && choice !== "keep-remote") throw new Error("Unknown conflict choice");
+  const transaction = db.transaction(["conflicts", "syncOperations", "foods"], "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const conflictStore = transaction.objectStore("conflicts");
+    const conflicts = await readAll(conflictStore.index("accountId"), accountId);
+    const conflict = conflicts.find((entry) => entry.id === conflictIdOrFoodId || entry.sourceFoodId === conflictIdOrFoodId);
+    if (!conflict || conflict.entityType !== "food") throw new Error("Unknown food conflict");
+
+    const operations = transaction.objectStore("syncOperations");
+    const matchingOperations = (await readAll(operations.index("accountId"), accountId)).filter((operation) => (
+      operation.entityType === "food" && operation.entityId === conflict.sourceFoodId
+    ));
+    if (choice === "keep-local") {
+      const latestOperation = matchingOperations.reduce((latest, operation) => (
+        !latest || String(operation.createdAt).localeCompare(String(latest.createdAt)) > 0 ? operation : latest
+      ), null);
+      for (const operation of matchingOperations) operations.delete(operation.id);
+      operations.put({
+        id: createId(),
+        accountId,
+        entityType: "food",
+        entityId: conflict.sourceFoodId,
+        kind: "update",
+        payload: latestOperation?.payload ?? conflict.local,
+        expectedVersion: conflict.remote.version,
+        createdAt: now()
+      });
+    } else {
+      transaction.objectStore("foods").put({ ...conflict.remote, accountId });
+      for (const operation of matchingOperations) operations.delete(operation.id);
+    }
+    conflictStore.delete(conflict.id);
+    await completion;
+    return conflict;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
 export async function hasPendingOperationsForOtherAccount(db, accountId) {
   const transaction = db.transaction("syncOperations", "readonly");
   const operations = await readAll(transaction.objectStore("syncOperations"));
@@ -612,7 +822,7 @@ export async function exportAccountData(db, accountId) {
 
 export async function clearAccountLocalData(db, accountId) {
   if (!accountId) throw new Error("An accountId is required for local clearing");
-  const storeNames = ["meals", "foodEntries", "milkFeeds", "foods", "syncOperations", "conflicts"];
+  const storeNames = ["meals", "foodEntries", "milkFeeds", "foods", "settings", "syncOperations", "conflicts"];
   const transaction = db.transaction(storeNames, "readwrite");
   const completion = transactionResult(transaction);
   try {

@@ -2,18 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import {
+  ACCOUNT_SYNC_MODE,
   clearAccountLocalData,
   clearObservationDbForTest,
   exportAccountData,
+  getAccountSyncMode,
   getMealBundle,
   hasPendingOperationsForOtherAccount,
   listFoodSummaries,
   listMealsByDateRange,
   listPendingOperations,
   openObservationDb,
+  prepareAccountForCloudReupload,
   saveMealBundle,
   setFoodFlags,
-  softDeleteMealBundle
+  softDeleteMealBundle,
+  suspendAccountSyncAfterCloudDelete
 } from "../../js/local-db.js";
 
 async function freshDb() {
@@ -275,6 +279,36 @@ test("account export and local clearing never cross account boundaries", async (
   ]);
   assert.equal((await listPendingOperations(db, "local")).length, 0);
   assert.ok((await listPendingOperations(db, "account-2")).length > 0);
+  db.close();
+});
+
+test("cloud deletion archive keeps local edits non-queued until explicit reupload", async () => {
+  const db = await freshDb();
+  const accountId = "account-archive";
+  const original = mealBundle();
+  const owned = {
+    meal: { ...original.meal, accountId },
+    entries: original.entries.map((entry, sortOrder) => ({ ...entry, accountId, sortOrder })),
+    milkFeed: { ...original.milkFeed, accountId }
+  };
+  await saveMealBundle(db, owned);
+
+  await suspendAccountSyncAfterCloudDelete(db, accountId);
+  assert.equal(await getAccountSyncMode(db, accountId), ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED);
+  assert.deepEqual(await listPendingOperations(db, accountId), []);
+
+  await saveMealBundle(db, {
+    ...owned,
+    meal: { ...owned.meal, title: "本机保留南瓜" },
+    entries: owned.entries.map((entry) => ({ ...entry, amount: "3 小勺" }))
+  });
+  await setFoodFlags(db, "food-1", { needsObservation: true });
+  assert.deepEqual(await listPendingOperations(db, accountId), []);
+
+  const prepared = await prepareAccountForCloudReupload(db, accountId);
+  assert.deepEqual(prepared, { foods: 1, meals: 1 });
+  assert.equal(await getAccountSyncMode(db, accountId), ACCOUNT_SYNC_MODE.ENABLED);
+  assert.deepEqual((await listPendingOperations(db, accountId)).map((operation) => operation.entityType), ["food", "meal"]);
   db.close();
 });
 

@@ -253,7 +253,7 @@ begin
           'isNewSuggestion', e.is_new_suggestion,
           'observeIndividually', e.observe_individually,
           'notes', e.notes,
-          'position', e.position,
+          'sortOrder', e.position,
           'createdAt', e.created_at,
           'updatedAt', e.updated_at,
           'version', e.version,
@@ -331,7 +331,7 @@ begin
         is_new_suggestion = coalesce((v_entry ->> 'isNewSuggestion')::boolean, is_new_suggestion),
         observe_individually = coalesce((v_entry ->> 'observeIndividually')::boolean, observe_individually),
         notes = coalesce(v_entry ->> 'notes', notes),
-        position = coalesce((v_entry ->> 'position')::integer, position),
+        position = coalesce(nullif(coalesce(v_entry ->> 'sortOrder', v_entry ->> 'position'), '')::integer, position),
         deleted_at = null,
         updated_at = v_now,
         version = version + 1
@@ -357,7 +357,7 @@ begin
           coalesce((v_entry ->> 'isNewSuggestion')::boolean, false),
           coalesce((v_entry ->> 'observeIndividually')::boolean, false),
           coalesce(v_entry ->> 'notes', ''),
-          coalesce((v_entry ->> 'position')::integer, 0)
+          coalesce(nullif(coalesce(v_entry ->> 'sortOrder', v_entry ->> 'position'), '')::integer, 0)
         )
         on conflict (id) do nothing;
 
@@ -544,7 +544,7 @@ begin
         'foodName', e.food_name, 'amount', e.amount, 'form', e.form, 'method', e.method,
         'preference', e.preference, 'isSmooth', e.is_smooth,
         'isNewSuggestion', e.is_new_suggestion, 'observeIndividually', e.observe_individually,
-        'notes', e.notes, 'position', e.position, 'createdAt', e.created_at,
+        'notes', e.notes, 'sortOrder', e.position, 'createdAt', e.created_at,
         'updatedAt', e.updated_at, 'version', e.version, 'deletedAt', e.deleted_at
       ) order by e.updated_at, e.id)
       from public.food_entries e

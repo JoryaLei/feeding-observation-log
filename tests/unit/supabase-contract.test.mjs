@@ -29,3 +29,9 @@ test("pull_all_changes returns full account state without a timestamp cursor", (
   assert.equal(pullSql.match(/where f\.user_id = v_user_id/g)?.length, 2);
   assert.equal(sql.match(/grant execute on function public\.[^(]+\([^;]*\) to authenticated;/g)?.length, 4);
 });
+
+test("food entry order maps the local sortOrder field to SQL position", () => {
+  assert.match(sql, /position = coalesce\(nullif\(coalesce\(v_entry ->> 'sortOrder', v_entry ->> 'position'\), ''\)::integer, position\)/);
+  assert.equal(sql.match(/'sortOrder', e\.position/g)?.length, 2);
+  assert.doesNotMatch(sql, /'position', e\.position/);
+});

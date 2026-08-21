@@ -447,10 +447,8 @@ test("validates milk inline and renders its independent feed time", async ({ pag
   });
   await drawer.getByLabel("辅食时间").fill("09:10");
   await drawer.getByText("关联瓶喂奶", { exact: true }).click();
-  await drawer.getByLabel("喂奶时间").fill("");
+  await drawer.getByLabel("提供量").fill("90");
   await drawer.getByTestId("save-meal").click();
-  await expect(drawer.getByText("请填写喂奶时间", { exact: true })).toBeVisible();
-  await expect(drawer.getByText("请填写提供量", { exact: true })).toBeVisible();
   await expect(drawer.getByText("请填写摄入量", { exact: true })).toBeVisible();
   await expect(drawer.locator("#milkSection")).toHaveAttribute("open", "");
 
@@ -467,6 +465,32 @@ test("validates milk inline and renders its independent feed time", async ({ pag
   await expect(meal).toContainText("09:10");
   await expect(meal).toContainText("奶 10:00");
   await expect(meal).toContainText("150 / 120 ml");
+});
+
+test("opening optional milk alone does not validate and an existing milk feed can be removed", async ({ page }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByText("关联瓶喂奶", { exact: true }).click();
+  await drawer.getByTestId("save-meal").click();
+  expect((await readStoredMeal(page)).milkFeeds).toHaveLength(0);
+
+  await page.getByRole("button", { name: /编辑南瓜/ }).click();
+  drawer = page.locator("#mealDrawer");
+  await drawer.getByText("关联瓶喂奶", { exact: true }).click();
+  await drawer.getByLabel("喂奶时间").fill("10:00");
+  await drawer.getByLabel("提供量").fill("150");
+  await drawer.getByLabel("摄入量").fill("120");
+  await drawer.getByTestId("save-meal").click();
+  expect((await readStoredMeal(page)).milkFeeds).toHaveLength(1);
+
+  await page.getByRole("button", { name: /编辑南瓜/ }).click();
+  drawer = page.locator("#mealDrawer");
+  await drawer.getByRole("button", { name: "不记录这次奶量" }).click();
+  await drawer.getByTestId("save-meal").click();
+  expect((await readStoredMeal(page)).milkFeeds).toHaveLength(0);
 });
 
 test("typing an existing normalized food resolves history defaults and preserves the display name", async ({ page }) => {
@@ -666,14 +690,39 @@ test("settings explain local-only storage and conflict choices preserve focus", 
 
   await page.evaluate(() => window.observationApp.renderConflictDialog({
     id: "conflict-browser",
-    local: { meal: { title: "本机南瓜", date: "2026-08-18", mealTime: "09:10", updatedAt: "2026-08-18T09:20:00" }, entries: [] },
-    remote: { meal: { title: "云端南瓜", date: "2026-08-18", mealTime: "09:15", updatedAt: "2026-08-18T09:25:00" }, entries: [] }
+    local: {
+      meal: { title: "本机南瓜", date: "2026-08-18", mealTime: "09:10", notes: "本机餐食备注", updatedAt: "2026-08-18T09:20:00" },
+      entries: [{ foodName: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢", isSmooth: true, notes: "接受良好" }],
+      milkFeed: { feedTime: "10:00", offeredMl: 150, consumedMl: 120 }
+    },
+    remote: {
+      meal: { title: "云端南瓜", date: "2026-08-18", mealTime: "09:15", notes: "云端餐食备注", updatedAt: "2026-08-18T09:25:00" },
+      entries: [{ foodName: "南瓜", amount: "3 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "很喜欢", isSmooth: false, notes: "有些犹豫" }],
+      milkFeed: { feedTime: "10:20", offeredMl: 120, consumedMl: 90 }
+    }
   }, document.querySelector('[data-testid="sync-now"]')));
   const conflict = page.locator("#conflictDialog");
   await expect(conflict).toContainText("2026年8月18日 09:20");
   await expect(conflict).toContainText("2026年8月18日 09:25");
+  await expect(conflict).toContainText("2 小勺");
+  await expect(conflict).toContainText("碎末/颗粒");
+  await expect(conflict).toContainText("手抓吃");
+  await expect(conflict).toContainText("很喜欢");
+  await expect(conflict).toContainText("不太顺利");
+  await expect(conflict).toContainText("喂奶 10:20 · 提供 120 ml · 摄入 90 ml");
   await expect(conflict.getByRole("button", { name: "保留本机版本" })).toBeVisible();
   await expect(conflict.getByRole("button", { name: "保留云端版本" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("sync-now")).toBeFocused();
+
+  await page.evaluate(() => window.observationApp.renderConflictDialog({
+    id: "food-conflict-browser",
+    entityType: "food",
+    local: { name: "南瓜", isNew: true, observeIndividually: true, needsObservation: true, isStable: false, updatedAt: "2026-08-18T09:20:00" },
+    remote: { name: "南瓜", isNew: false, observeIndividually: false, needsObservation: false, isStable: true, updatedAt: "2026-08-18T09:25:00" }
+  }, document.querySelector('[data-testid="sync-now"]')));
+  await expect(conflict.getByRole("heading", { name: "选择要保留的食材状态" })).toBeVisible();
+  await expect(conflict).toContainText("新食材 · 单独观察 · 需观察");
+  await expect(conflict).toContainText("已稳定");
+  await page.keyboard.press("Escape");
 });

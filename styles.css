@@ -1613,6 +1613,10 @@ dialog::backdrop {
   font-weight: 850;
 }
 
+.remove-milk-button {
+  margin-top: 12px;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -1636,6 +1640,48 @@ dialog::backdrop {
   border: 2px solid var(--ink);
   border-radius: 12px;
   background: var(--surface);
+}
+
+.conflict-entry-list {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conflict-entry-list li {
+  display: grid;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.conflict-entry-list dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+  margin: 0;
+}
+
+.conflict-entry-list dl div {
+  min-width: 0;
+}
+
+.conflict-entry-list dt {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.conflict-entry-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.conflict-milk {
+  padding: 8px;
+  background: var(--mint);
 }
 
 .conflict-versions p {

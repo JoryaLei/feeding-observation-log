@@ -8,7 +8,9 @@ import {
 } from "../../js/sync-queue.js";
 import { createSyncService } from "../../js/supabase-sync.js";
 import {
+  ACCOUNT_SYNC_MODE,
   clearAccountLocalData,
+  getAccountSyncMode,
   listPendingOperations,
   openObservationDb,
   saveMealBundle,
@@ -55,7 +57,8 @@ function createClient(responses, sessionAccountId = accountId) {
       onAuthStateChange: (callback) => {
         authStateChange = callback;
         return { data: { subscription: { unsubscribe() {} } } };
-      }
+      },
+      signOut: async () => ({ error: null })
     },
     rpc: async (name, args) => {
       calls.push({ name, args });
@@ -231,6 +234,7 @@ test("a mismatched authenticated session cannot flush another active account's q
   assert.deepEqual(result, {
     status: "pending",
     accountId: activeAccountId,
+    authenticatedAccountId: accountId,
     reason: "pending_operations",
     canRetry: true,
     pendingSessionSwitch: true
@@ -363,6 +367,7 @@ test("returning authentication to the retained account emits the cleared pending
     status: "pending",
     accountId,
     email: "old@example.com",
+    authenticatedAccountId: accountId,
     reason: "pending_operations",
     canRetry: true
   });
@@ -415,5 +420,101 @@ test("first login leaves local data untouched when the target account already ha
   assert.equal(service.getState().reason, "local_data_conflict");
   assert.equal((await listPendingOperations(db, "local")).length, 1);
   assert.equal((await listPendingOperations(db, accountId)).length, 1);
+  db.close();
+});
+
+test("a food conflict is explicitly resolvable and no longer blocks the queue", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, {
+    meal: { id: "meal-food-conflict", accountId, date: "2026-08-18", mealTime: "09:10", title: "南瓜" },
+    entries: [{ id: "entry-food-conflict", foodId: "food-conflict", foodName: "南瓜", amount: "2 小勺" }],
+    milkFeed: null
+  });
+  await setFoodFlags(db, "food-conflict", { needsObservation: true });
+  const client = createClient([
+    {
+      data: {
+        status: "conflict",
+        remote: {
+          id: "food-conflict", accountId, name: "南瓜", normalizedName: "南瓜",
+          isNew: false, observeIndividually: false, needsObservation: false, isStable: true,
+          version: 3, updatedAt: "2026-08-18T09:30:00.000Z"
+        }
+      },
+      error: null
+    },
+    { data: { status: "applied", version: 4 }, error: null },
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
+  ]);
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+
+  const blocked = await service.syncNow();
+  assert.equal(blocked.status, "conflict");
+  const [conflict] = await service.listConflicts();
+  assert.equal(conflict.entityType, "food");
+  assert.equal(conflict.local.needsObservation, true);
+  assert.equal(conflict.remote.isStable, true);
+
+  const resolved = await service.resolveFoodConflict(conflict.id, "keep-local");
+  assert.equal(resolved.status, "synced");
+  assert.equal(client.calls[1].name, "apply_food_sync");
+  assert.equal(client.calls[1].args.p_expected_version, 3);
+  assert.equal(client.calls[1].args.p_food.needsObservation, true);
+  assert.equal((await service.listConflicts()).length, 0);
+  assert.equal((await listPendingOperations(db, accountId)).length, 0);
+  db.close();
+});
+
+test("cloud deletion makes retained records local-only until explicit re-enable", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, bundle("meal-archive", "本机南瓜"));
+  const client = createClient([
+    { data: { status: "deleted" }, error: null },
+    { data: { status: "applied", version: 1 }, error: null },
+    { data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }
+  ]);
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+  const context = { accountId, authenticatedAccountId: accountId };
+
+  const deleted = await service.deleteCloudData(context);
+  assert.equal(deleted.status, "deleted");
+  assert.equal(await getAccountSyncMode(db, accountId), ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE);
+  assert.equal((await listPendingOperations(db, accountId)).length, 0);
+
+  await saveMealBundle(db, bundle("meal-archive", "只改本机"));
+  assert.equal((await listPendingOperations(db, accountId)).length, 0);
+  const paused = await service.syncNow();
+  assert.equal(paused.reason, ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE);
+  assert.deepEqual(client.calls.map((call) => call.name), ["delete_my_cloud_data"]);
+
+  const resumed = await service.resumeCloudSync(context);
+  assert.equal(resumed.status, "synced");
+  assert.deepEqual(client.calls.map((call) => call.name), ["delete_my_cloud_data", "apply_meal_sync", "pull_all_changes"]);
+  db.close();
+});
+
+test("cloud deletion refuses a stale authenticated account context", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, bundle("meal-stale-delete", "旧账号南瓜"));
+  const client = createClient([], "account-2");
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+
+  const result = await service.deleteCloudData({ accountId, authenticatedAccountId: accountId });
+  assert.equal(result.status, "pending");
+  assert.equal(result.reason, "account_changed");
+  assert.deepEqual(client.calls, []);
+  assert.equal((await listPendingOperations(db, accountId)).length, 1);
+  db.close();
+});
+
+test("sign out clears both accepted and authenticated identities", async () => {
+  const db = await freshDb();
+  const service = createSyncService({ db, client: createClient([]), accountId, retryDelays: [] });
+  await service.initialize();
+  const state = await service.signOut();
+  assert.equal(state.accountId, null);
+  assert.equal(state.authenticatedAccountId, undefined);
+  assert.equal(state.reason, "sign_in_required");
   db.close();
 });
