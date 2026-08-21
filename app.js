@@ -251,6 +251,17 @@ function shouldShowAdvanced(entry) {
   return entry.advancedOpen || entry.isNewSuggestion || entry.observeIndividually || entry.isSmooth === false || Boolean(entry.notes);
 }
 
+function entryStatusMarkup(entry) {
+  return [
+    entry.isNewSuggestion
+      ? '<span class="status-pill status-pill--actual"><span class="status-dot" aria-hidden="true"></span>新食材</span>'
+      : '<span class="status-pill"><span class="status-dot" aria-hidden="true"></span>已有记录</span>',
+    entry.observeIndividually
+      ? '<span class="status-pill status-pill--corrected"><span class="status-dot" aria-hidden="true"></span>单独观察</span>'
+      : ""
+  ].join("");
+}
+
 function renderMealEntries(draft = mealDraft) {
   const container = document.querySelector("#mealEntries");
   if (!container || !draft) return;
@@ -268,10 +279,7 @@ function renderMealEntries(draft = mealDraft) {
           ${errorMarkup(foodNameKey)}
         </label>
         <div class="food-suggestions" data-food-suggestions="${index}" hidden>${foodSuggestionMarkup(index, entry.foodName)}</div>
-        <div class="entry-status-line" aria-label="食材状态">
-          ${entry.isNewSuggestion ? '<span class="status-pill status-pill--actual"><span class="status-dot" aria-hidden="true"></span>新食材</span>' : '<span class="status-pill"><span class="status-dot" aria-hidden="true"></span>已有记录</span>'}
-          ${entry.observeIndividually ? '<span class="status-pill status-pill--corrected"><span class="status-dot" aria-hidden="true"></span>单独观察</span>' : ""}
-        </div>
+        <div class="entry-status-line" aria-label="食材状态">${entryStatusMarkup(entry)}</div>
         <label>进食量
           <input type="text" value="${escapeHtml(entry.amount)}" data-entry-index="${index}" data-entry-field="amount" data-field-key="${amountKey}" aria-label="进食量" placeholder="例如：2 小勺、半根" aria-invalid="${Boolean(draftErrors[amountKey])}" />
           ${errorMarkup(amountKey)}
@@ -302,6 +310,34 @@ function renderMealEntries(draft = mealDraft) {
         </div>
       </fieldset>`;
   }).join("");
+}
+
+function updateResolvedFoodEntry(index) {
+  const entry = mealDraft?.entries[index];
+  const shell = mealForm?.querySelectorAll("[data-food-entry]")[index];
+  if (!entry || !shell) return;
+
+  const values = { foodName: entry.foodName, form: entry.form, method: entry.method };
+  for (const [fieldName, value] of Object.entries(values)) {
+    const field = shell.querySelector(`[data-entry-field="${fieldName}"]`);
+    if (field) field.value = value;
+  }
+  for (const fieldName of ["isNewSuggestion", "observeIndividually"]) {
+    const field = shell.querySelector(`[data-entry-field="${fieldName}"]`);
+    if (field) field.checked = Boolean(entry[fieldName]);
+  }
+
+  shell.querySelector(".entry-status-line").innerHTML = entryStatusMarkup(entry);
+  const advanced = shouldShowAdvanced(entry);
+  const advancedFields = shell.querySelector(".entry-advanced");
+  advancedFields.hidden = !advanced;
+  const observationButton = shell.querySelector("[data-show-observation]");
+  if (advanced) {
+    observationButton?.remove();
+  } else if (!observationButton) {
+    advancedFields.insertAdjacentHTML("beforebegin", `<button class="secondary-button entry-observation-button" type="button" data-show-observation="${index}">记录观察</button>`);
+  }
+  shell.querySelector(`[data-food-suggestions="${index}"]`).hidden = true;
 }
 
 function updateAutomaticTitle() {
@@ -395,7 +431,7 @@ function resolveFoodSelection(index, displayName, { render = true } = {}) {
   }
   mealDraft.entries[index] = entryFromNewDraft(selected, index);
   updateAutomaticTitle();
-  if (render) renderMealEntries();
+  if (render) updateResolvedFoodEntry(index);
 }
 
 function resolveTypedExistingFoods() {
