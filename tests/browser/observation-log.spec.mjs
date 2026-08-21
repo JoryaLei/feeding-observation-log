@@ -115,6 +115,107 @@ test("empty shell replaces the legacy planner and starts on Today", async ({ pag
   }
 });
 
+test("application source and storage startup exclude the legacy planner", async ({ page }) => {
+  await page.addInitScript(() => {
+    const legacyFixtures = {
+      "weekly-feeding-plans": [{ id: "legacy-plan", title: "legacy" }],
+      "feeding-assessment": { ready: true },
+      "meal-records": [{ id: "legacy-meal", food: "legacy" }],
+      complementaryFeedingStartDate: "2026-01-01",
+      planPeriodStart: "2026-01-05"
+    };
+    for (const [key, value] of Object.entries(legacyFixtures)) {
+      localStorage.setItem(key, JSON.stringify(value));
+    }
+
+    window.__legacyStorageReads = [];
+    window.__openedDatabaseNames = [];
+    const originalGetItem = Storage.prototype.getItem;
+    const originalKey = Storage.prototype.key;
+    Storage.prototype.getItem = function getItem(key) {
+      window.__legacyStorageReads.push(String(key));
+      return originalGetItem.call(this, key);
+    };
+    Storage.prototype.key = function key(index) {
+      window.__legacyStorageReads.push(`key:${index}`);
+      return originalKey.call(this, index);
+    };
+
+    const originalOpen = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, version) => {
+      window.__openedDatabaseNames.push(String(name));
+      return version === undefined ? originalOpen(name) : originalOpen(name, version);
+    };
+  });
+
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+
+  const sourcePaths = [
+    "/index.html",
+    "/styles.css",
+    "/app.js",
+    "/js/domain.js",
+    "/js/local-db.js",
+    "/js/sync-queue.js",
+    "/js/supabase-sync.js"
+  ];
+  const sources = await page.evaluate(async (paths) => Promise.all(paths.map(async (path) => ({
+    path,
+    text: await fetch(path).then((response) => response.text())
+  }))), sourcePaths);
+  const bannedLegacyTerms = [
+    "weekly-feeding-plans",
+    "feeding-assessment",
+    "准备度评估",
+    "恢复推荐计划",
+    "发现",
+    "辅食周计划"
+  ];
+  for (const { path, text } of sources) {
+    for (const term of bannedLegacyTerms) {
+      expect(text, `${path} must not contain ${term}`).not.toContain(term);
+    }
+    expect(text, `${path} must not contain plan-generation controls`)
+      .not.toMatch(/(?:生成|制定|恢复)[^\n<>]{0,12}(?:辅食)?计划/);
+  }
+  for (const { path, text } of sources.filter(({ path }) => path.endsWith(".js"))) {
+    expect(text, `${path} must not read legacy localStorage records`)
+      .not.toMatch(/localStorage\s*(?:\.\s*(?:getItem|key)|\[)/);
+  }
+
+  await expect(page.getByRole("button", { name: /(?:生成|制定|恢复).*计划/ })).toHaveCount(0);
+  const startupEvidence = await page.evaluate(async () => {
+    const request = indexedDB.open("feeding-observation-v1");
+    const db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = db.transaction(["meals", "foodEntries", "foods"], "readonly");
+    const getCount = (storeName) => new Promise((resolve, reject) => {
+      const count = transaction.objectStore(storeName).count();
+      count.onsuccess = () => resolve(count.result);
+      count.onerror = () => reject(count.error);
+    });
+    const [mealCount, entryCount, foodCount] = await Promise.all([
+      getCount("meals"), getCount("foodEntries"), getCount("foods")
+    ]);
+    db.close();
+    return {
+      openedDatabaseNames: window.__openedDatabaseNames,
+      legacyStorageReads: window.__legacyStorageReads,
+      mealCount,
+      entryCount,
+      foodCount
+    };
+  });
+
+  expect(new Set(startupEvidence.openedDatabaseNames)).toEqual(new Set(["feeding-observation-v1"]));
+  expect(startupEvidence.legacyStorageReads).toEqual([]);
+  expect(startupEvidence).toMatchObject({ mealCount: 0, entryCount: 0, foodCount: 0 });
+  await expect(page.getByRole("button", { name: "记录第一餐" })).toBeVisible();
+});
+
 test("empty shell keeps the mobile primary navigation visible", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile", "mobile navigation contract");
   await page.goto("/");
