@@ -123,7 +123,12 @@ export function summarizeFood(food, entries) {
   const matchingEntries = (entries ?? [])
     .filter((entry) => entry.foodId === food?.id || normalizeFoodName(entry.foodName) === normalizeFoodName(food?.name ?? food?.foodName))
     .slice()
-    .sort((left, right) => String(right.date ?? "").localeCompare(String(left.date ?? "")) || String(right.mealTime ?? "").localeCompare(String(left.mealTime ?? "")));
+    .sort((left, right) => (
+      String(right.date ?? "").localeCompare(String(left.date ?? ""))
+      || String(right.mealTime ?? "").localeCompare(String(left.mealTime ?? ""))
+      || String(right.mealCreatedAt ?? right.createdAt ?? "").localeCompare(String(left.mealCreatedAt ?? left.createdAt ?? ""))
+      || String(right.id ?? "").localeCompare(String(left.id ?? ""))
+    ));
 
   return {
     ...food,

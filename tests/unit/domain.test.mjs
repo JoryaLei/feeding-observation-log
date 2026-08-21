@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createMealDraft, defaultMealTitle, normalizeFoodName,
-  validateMealDraft, groupMealsForCalendar, createConflictCopy, selectFoodForEntry
+  validateMealDraft, groupMealsForCalendar, createConflictCopy, selectFoodForEntry, summarizeFood
 } from "../../js/domain.js";
 
 test("first food gets default new-food observation flags", () => {
@@ -98,6 +98,17 @@ test("calendar keeps two meals separately and counts the remainder", () => {
     ["a", "南瓜", 120],
     ["b", "西兰花", 90]
   ]);
+});
+
+test("food summary uses meal creation time when attempts share a meal time", () => {
+  const food = { id: "food-1", name: "南瓜" };
+  const summary = summarizeFood(food, [
+    { id: "entry-1", foodId: "food-1", date: "2026-08-18", mealTime: "09:10", mealCreatedAt: "2026-08-18T01:10:00.000Z", form: "泥状" },
+    { id: "entry-2", foodId: "food-1", date: "2026-08-18", mealTime: "09:10", mealCreatedAt: "2026-08-18T01:11:00.000Z", form: "碎末/颗粒" }
+  ]);
+
+  assert.equal(summary.lastEntry.id, "entry-2");
+  assert.equal(summary.lastEntry.form, "碎末/颗粒");
 });
 
 test("concurrent meal edit creates a clearly linked conflict copy", () => {

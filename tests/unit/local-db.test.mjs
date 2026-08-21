@@ -150,6 +150,26 @@ test("food summaries derive history and food flags create a food operation", asy
   db.close();
 });
 
+test("food summary picks the newer meal when meal times are equal", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, {
+    ...mealBundle(),
+    meal: { ...mealBundle().meal, createdAt: "2026-08-18T01:10:00.000Z" }
+  });
+  await saveMealBundle(db, {
+    meal: { ...mealBundle().meal, id: "meal-2", createdAt: "2026-08-18T01:11:00.000Z" },
+    entries: [{ ...mealBundle().entries[0], id: "entry-2", mealId: "meal-2", form: "碎末/颗粒", method: "手抓吃" }],
+    milkFeed: null
+  });
+
+  const [summary] = await listFoodSummaries(db);
+  assert.equal(summary.count, 2);
+  assert.equal(summary.lastEntry.id, "entry-2");
+  assert.equal(summary.lastEntry.form, "碎末/颗粒");
+  assert.equal(summary.lastEntry.method, "手抓吃");
+  db.close();
+});
+
 test("soft deleting a meal hides its bundle, tombstones children, and recalculates food summaries", async () => {
   const db = await freshDb();
   await saveMealBundle(db, mealBundle());
