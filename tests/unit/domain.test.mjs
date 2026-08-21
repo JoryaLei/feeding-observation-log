@@ -18,7 +18,7 @@ test("selecting an existing food restores its recorded form and method", () => {
     new Map([["西兰花", { foodName: "西兰花", lastEntry: { form: "碎末/颗粒", method: "手抓吃" } }]])
   );
   assert.deepEqual(entry, {
-    foodName: "西兰花",
+    foodName: "西 兰 花",
     normalizedFoodName: "西兰花",
     form: "碎末/颗粒",
     method: "手抓吃",
@@ -30,7 +30,7 @@ test("selecting an existing food restores its recorded form and method", () => {
 test("selecting a new food enables individual observation without history defaults", () => {
   const entry = selectFoodForEntry({ foodName: "", form: "泥状", method: "成人勺喂" }, "南 瓜", new Map());
   assert.deepEqual(entry, {
-    foodName: "南瓜",
+    foodName: "南 瓜",
     normalizedFoodName: "南瓜",
     form: "",
     method: "",
@@ -48,7 +48,7 @@ test("normalization merges whitespace variants", () => {
 });
 
 test("meal validation rejects missing food amount and impossible milk quantity", () => {
-  const result = validateMealDraft({ entries: [{ foodName: "南瓜", amount: "" }], milkFeed: { offeredMl: 90, consumedMl: 120 } });
+  const result = validateMealDraft({ entries: [{ foodName: "南瓜", amount: "" }], milkFeed: { feedTime: "10:00", offeredMl: 90, consumedMl: 120 } });
   assert.deepEqual(result.fieldErrors, {
     "entries.0.amount": "请填写进食量",
     "entries.0.preference": "请选择喜欢程度",
@@ -59,13 +59,31 @@ test("meal validation rejects missing food amount and impossible milk quantity",
 test("meal validation requires a preference and whole-number milk quantities", () => {
   const result = validateMealDraft({
     entries: [{ foodName: "南瓜", amount: "2 小勺", preference: "" }],
-    milkFeed: { offeredMl: 90.5, consumedMl: -1 }
+    milkFeed: { feedTime: "10:00", offeredMl: 90.5, consumedMl: -1 }
   });
   assert.deepEqual(result.fieldErrors, {
     "entries.0.preference": "请选择喜欢程度",
     "milkFeed.offeredMl": "提供量必须是非负整数",
     "milkFeed.consumedMl": "摄入量必须是非负整数"
   });
+});
+
+test("meal validation accepts omitted milk and rejects every partial milk record", () => {
+  const foodEntry = { foodName: "南瓜", amount: "2 小勺", preference: "喜欢" };
+  assert.equal(validateMealDraft({ entries: [foodEntry], milkFeed: null }).valid, true);
+
+  assert.deepEqual(
+    validateMealDraft({ entries: [foodEntry], milkFeed: { feedTime: "", offeredMl: "", consumedMl: "" } }).fieldErrors,
+    {
+      "milkFeed.feedTime": "请填写喂奶时间",
+      "milkFeed.offeredMl": "请填写提供量",
+      "milkFeed.consumedMl": "请填写摄入量"
+    }
+  );
+  assert.deepEqual(
+    validateMealDraft({ entries: [foodEntry], milkFeed: { feedTime: "10:00", offeredMl: 150, consumedMl: "" } }).fieldErrors,
+    { "milkFeed.consumedMl": "请填写摄入量" }
+  );
 });
 
 test("calendar keeps two meals separately and counts the remainder", () => {

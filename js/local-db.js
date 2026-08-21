@@ -221,7 +221,11 @@ export async function getMealBundle(db, mealId) {
   ]);
   await transactionResult(transaction);
   if (!meal || meal.deletedAt) return null;
-  return { meal, entries, milkFeed: milkFeeds[0] ?? null };
+  return {
+    meal,
+    entries: entries.filter((entry) => !entry.deletedAt),
+    milkFeed: milkFeeds.find((milkFeed) => !milkFeed.deletedAt) ?? null
+  };
 }
 
 export async function listFoodSummaries(db) {
@@ -233,7 +237,7 @@ export async function listFoodSummaries(db) {
   ]);
   await transactionResult(transaction);
   const mealsById = new Map(meals.filter((meal) => !meal.deletedAt).map((meal) => [meal.id, meal]));
-  const visibleEntries = entries.flatMap((entry) => {
+  const visibleEntries = entries.filter((entry) => !entry.deletedAt).flatMap((entry) => {
     const meal = mealsById.get(entry.mealId);
     return meal ? [{ ...entry, date: meal.date, mealTime: meal.mealTime }] : [];
   });

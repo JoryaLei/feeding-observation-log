@@ -23,7 +23,7 @@ export function selectFoodForEntry(entry, selectedFoodName, recentByFood) {
   const normalizedFoodName = normalizeFoodName(selectedFoodName);
   const recentFood = recentByFood instanceof Map ? recentByFood.get(normalizedFoodName) : null;
   const recentEntry = recentFood?.lastEntry ?? recentFood;
-  const displayFoodName = recentFood?.foodName ?? recentFood?.name ?? normalizedFoodName;
+  const displayFoodName = String(selectedFoodName ?? "").trim();
 
   return {
     ...entry,
@@ -90,13 +90,28 @@ export function validateMealDraft(draft) {
   if (milkFeed) {
     const offered = milkFeed.offeredMl;
     const consumed = milkFeed.consumedMl;
-    if (offered !== "" && offered != null && (!Number.isInteger(Number(offered)) || Number(offered) < 0)) {
+    const feedTime = String(milkFeed.feedTime ?? "").trim();
+    const offeredMissing = offered === "" || offered == null;
+    const consumedMissing = consumed === "" || consumed == null;
+    const offeredValid = !offeredMissing && Number.isInteger(Number(offered)) && Number(offered) >= 0;
+    const consumedValid = !consumedMissing && Number.isInteger(Number(consumed)) && Number(consumed) >= 0;
+
+    if (!feedTime) {
+      fieldErrors["milkFeed.feedTime"] = "请填写喂奶时间";
+    } else if (!/^([01]\d|2[0-3]):[0-5]\d$/u.test(feedTime)) {
+      fieldErrors["milkFeed.feedTime"] = "喂奶时间格式不正确";
+    }
+    if (offeredMissing) {
+      fieldErrors["milkFeed.offeredMl"] = "请填写提供量";
+    } else if (!offeredValid) {
       fieldErrors["milkFeed.offeredMl"] = "提供量必须是非负整数";
     }
-    if (consumed !== "" && consumed != null && (!Number.isInteger(Number(consumed)) || Number(consumed) < 0)) {
+    if (consumedMissing) {
+      fieldErrors["milkFeed.consumedMl"] = "请填写摄入量";
+    } else if (!consumedValid) {
       fieldErrors["milkFeed.consumedMl"] = "摄入量必须是非负整数";
     }
-    if (offered !== "" && offered != null && consumed !== "" && consumed != null && Number.isFinite(Number(offered)) && Number.isFinite(Number(consumed)) && Number(consumed) > Number(offered)) {
+    if (offeredValid && consumedValid && Number(consumed) > Number(offered)) {
       fieldErrors["milkFeed.consumedMl"] = "摄入量不能大于提供量";
     }
   }

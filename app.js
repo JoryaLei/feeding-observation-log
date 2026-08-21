@@ -317,13 +317,12 @@ async function openMealDrawer({ mealId = null, initialDate = null, opener = null
   window.requestAnimationFrame(() => mealForm.elements.mealDate.focus({ preventScroll: true }));
 }
 
-function resolveFoodSelection(index, displayName) {
+function resolveFoodSelection(index, displayName, { render = true } = {}) {
   const entry = mealDraft?.entries[index];
   if (!entry) return;
   const normalized = normalizeFoodName(displayName);
   const selected = selectFoodForEntry(entry, displayName, recentByFood);
   if (selected.isNewSuggestion) {
-    selected.foodName = String(displayName).trim();
     selected.form = entry.form;
     selected.method = entry.method;
     selected.isNewSuggestion = entry.isNewSuggestion ?? true;
@@ -333,7 +332,16 @@ function resolveFoodSelection(index, displayName) {
   }
   mealDraft.entries[index] = entryFromNewDraft(selected, index);
   updateAutomaticTitle();
-  renderMealEntries();
+  if (render) renderMealEntries();
+}
+
+function resolveTypedExistingFoods() {
+  mealDraft.entries.forEach((entry, index) => {
+    const existingFood = recentByFood.get(normalizeFoodName(entry.foodName));
+    if (existingFood && entry.foodId !== existingFood.id) {
+      resolveFoodSelection(index, entry.foodName, { render: false });
+    }
+  });
 }
 
 function addFoodEntry() {
@@ -361,7 +369,7 @@ function renderStaticErrors() {
     output.textContent = message;
     output.hidden = !message;
   });
-  for (const [name, key] of [["mealDate", "date"], ["mealTime", "mealTime"], ["milkOffered", "milkFeed.offeredMl"], ["milkConsumed", "milkFeed.consumedMl"]]) {
+  for (const [name, key] of [["mealDate", "date"], ["mealTime", "mealTime"], ["milkTime", "milkFeed.feedTime"], ["milkOffered", "milkFeed.offeredMl"], ["milkConsumed", "milkFeed.consumedMl"]]) {
     const field = mealForm.elements[name];
     if (field) field.setAttribute("aria-invalid", String(Boolean(draftErrors[key])));
   }
@@ -436,12 +444,16 @@ async function saveMealFromDrawer(event) {
   event?.preventDefault();
   if (!mealDraft || !db) return;
   syncStaticDraftFields();
+  resolveTypedExistingFoods();
   draftErrors = {};
   if (!mealDraft.date) draftErrors.date = "请选择日期";
   if (!mealDraft.mealTime) draftErrors.mealTime = "请选择辅食时间";
   const validation = validateMealDraft(mealDraft);
   draftErrors = { ...draftErrors, ...validation.fieldErrors };
   if (Object.keys(draftErrors).length > 0) {
+    if (Object.keys(draftErrors).some((key) => key.startsWith("milkFeed."))) {
+      document.querySelector("#milkSection").open = true;
+    }
     renderMealEntries();
     renderStaticErrors();
     mealForm.querySelector('[aria-invalid="true"]')?.focus();
@@ -602,6 +614,7 @@ mealDrawer.addEventListener("input", (event) => {
   const staticErrorKeys = {
     mealDate: "date",
     mealTime: "mealTime",
+    milkTime: "milkFeed.feedTime",
     milkOffered: "milkFeed.offeredMl",
     milkConsumed: "milkFeed.consumedMl"
   };
@@ -618,6 +631,7 @@ mealDrawer.addEventListener("input", (event) => {
   entry[field.dataset.entryField] = field.value;
   if (field.dataset.fieldKey) delete draftErrors[field.dataset.fieldKey];
   if (field.dataset.entryField === "foodName") {
+    delete entry.foodId;
     entry.normalizedFoodName = normalizeFoodName(field.value);
     updateAutomaticTitle();
     const suggestions = mealDrawer.querySelector(`[data-food-suggestions="${index}"]`);
@@ -639,7 +653,10 @@ mealDrawer.addEventListener("change", (event) => {
   const field = event.target;
   if (field.dataset.entryField) {
     const index = Number(field.dataset.entryIndex);
-    if (field.dataset.entryField === "foodName") return;
+    if (field.dataset.entryField === "foodName") {
+      resolveFoodSelection(index, field.value);
+      return;
+    }
     mealDraft.entries[index][field.dataset.entryField] = field.type === "checkbox" ? field.checked : field.value;
     if (field.type === "checkbox") renderMealEntries();
   }

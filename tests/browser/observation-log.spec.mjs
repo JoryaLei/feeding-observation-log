@@ -213,6 +213,13 @@ test("validates milk inline and renders its independent feed time", async ({ pag
   });
   await drawer.getByLabel("辅食时间").fill("09:10");
   await drawer.getByText("关联瓶喂奶", { exact: true }).click();
+  await drawer.getByLabel("喂奶时间").fill("");
+  await drawer.getByTestId("save-meal").click();
+  await expect(drawer.getByText("请填写喂奶时间", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("请填写提供量", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("请填写摄入量", { exact: true })).toBeVisible();
+  await expect(drawer.locator("#milkSection")).toHaveAttribute("open", "");
+
   await drawer.getByLabel("喂奶时间").fill("10:00");
   await drawer.getByLabel("提供量").fill("90");
   await drawer.getByLabel("摄入量").fill("120");
@@ -226,6 +233,96 @@ test("validates milk inline and renders its independent feed time", async ({ pag
   await expect(meal).toContainText("09:10");
   await expect(meal).toContainText("奶 10:00");
   await expect(meal).toContainText("150 / 120 ml");
+});
+
+test("typing an existing normalized food resolves history defaults and preserves the display name", async ({ page }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "西兰花", amount: "1 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "一般"
+  });
+  await drawer.getByTestId("save-meal").click();
+  const original = await readStoredMeal(page);
+
+  await page.getByTestId("add-meal-primary").click();
+  drawer = page.locator("#mealDrawer");
+  const entry = drawer.locator("[data-food-entry]").first();
+  await entry.getByLabel("食材名称").fill("西 兰 花");
+  await entry.getByLabel("食材名称").press("Tab");
+
+  await expect(entry.getByLabel("食材名称")).toHaveValue("西 兰 花");
+  await expect(entry.getByLabel("食材形态")).toHaveValue("碎末/颗粒");
+  await expect(entry.getByLabel("进食方式")).toHaveValue("手抓吃");
+  await expect(entry.getByLabel("新食材")).not.toBeChecked();
+  await expect(entry.getByLabel("单独观察")).not.toBeChecked();
+
+  await entry.getByLabel("进食量").fill("2 小勺");
+  await entry.getByRole("button", { name: "喜欢", exact: true }).click();
+  await drawer.getByTestId("save-meal").click();
+  const stored = await readStoredMeal(page);
+  const newest = stored.entries.find((candidate) => candidate.id !== original.entries[0].id);
+  expect(newest).toMatchObject({
+    foodId: original.entries[0].foodId,
+    foodName: "西 兰 花",
+    form: "碎末/颗粒",
+    method: "手抓吃",
+    isNewSuggestion: false,
+    observeIndividually: false
+  });
+});
+
+test("editing excludes soft-deleted food and milk children", async ({ page }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+
+  await page.evaluate(async () => {
+    const request = indexedDB.open("feeding-observation-v1");
+    const db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = db.transaction(["foodEntries", "milkFeeds"], "readwrite");
+    transaction.objectStore("foodEntries").put({
+      id: "entry-deleted", accountId: "local", mealId: (await new Promise((resolve, reject) => {
+        const read = transaction.objectStore("foodEntries").getAll();
+        read.onsuccess = () => resolve(read.result[0].mealId);
+        read.onerror = () => reject(read.error);
+      })), foodId: "food-deleted", foodName: "墓碑食材", amount: "1 小勺", deletedAt: new Date().toISOString()
+    });
+    const mealId = (await new Promise((resolve, reject) => {
+      const read = transaction.objectStore("foodEntries").getAll();
+      read.onsuccess = () => resolve(read.result[0].mealId);
+      read.onerror = () => reject(read.error);
+    }));
+    transaction.objectStore("milkFeeds").put({
+      id: "milk-deleted", accountId: "local", mealId, feedTime: "10:00", offeredMl: 150,
+      consumedMl: 120, deletedAt: new Date().toISOString()
+    });
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    db.close();
+  });
+
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+  await page.getByRole("button", { name: /编辑南瓜/ }).click();
+  drawer = page.locator("#mealDrawer");
+  await expect(drawer.locator("[data-food-entry]")).toHaveCount(1);
+  await expect(drawer.getByLabel("食材名称")).toHaveValue("南瓜");
+  await expect(drawer.locator("#milkSection")).not.toHaveAttribute("open", "");
+  await drawer.getByTestId("save-meal").click();
+
+  const stored = await readStoredMeal(page);
+  expect(stored.entries).toHaveLength(1);
+  expect(stored.entries[0].foodName).toBe("南瓜");
+  expect(stored.milkFeeds).toHaveLength(0);
 });
 
 test("reloads a locally saved meal and saves another meal while offline", async ({ page, context }) => {

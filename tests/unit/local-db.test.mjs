@@ -99,6 +99,32 @@ test("updating a meal removes child records omitted by the newest bundle", async
   db.close();
 });
 
+test("meal bundles and food summaries exclude soft-deleted child records", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+
+  const transaction = db.transaction(["foodEntries", "milkFeeds"], "readwrite");
+  transaction.objectStore("foodEntries").put({
+    id: "entry-deleted", accountId: "local", mealId: "meal-1", foodId: "food-deleted",
+    foodName: "墓碑食材", amount: "1 小勺", deletedAt: "2026-08-19T00:00:00.000Z"
+  });
+  transaction.objectStore("milkFeeds").put({
+    ...mealBundle().milkFeed,
+    deletedAt: "2026-08-19T00:00:00.000Z"
+  });
+  await new Promise((resolve, reject) => {
+    transaction.addEventListener("complete", resolve, { once: true });
+    transaction.addEventListener("error", () => reject(transaction.error), { once: true });
+    transaction.addEventListener("abort", () => reject(transaction.error), { once: true });
+  });
+
+  const persistedBundle = await getMealBundle(db, "meal-1");
+  assert.deepEqual(persistedBundle.entries.map((entry) => entry.id), ["entry-1"]);
+  assert.equal(persistedBundle.milkFeed, null);
+  assert.deepEqual((await listFoodSummaries(db)).map((food) => [food.name, food.count]), [["南瓜", 1]]);
+  db.close();
+});
+
 test("food summaries derive history and food flags create a food operation", async () => {
   const db = await freshDb();
   await saveMealBundle(db, mealBundle());
