@@ -702,6 +702,12 @@ test("settings explain local-only storage and conflict choices preserve focus", 
     }
   }, document.querySelector('[data-testid="sync-now"]')));
   const conflict = page.locator("#conflictDialog");
+  const localVersion = conflict.locator("#conflictVersions > section").filter({
+    has: conflict.getByRole("heading", { name: "本机版本", exact: true })
+  });
+  const remoteVersion = conflict.locator("#conflictVersions > section").filter({
+    has: conflict.getByRole("heading", { name: "云端版本", exact: true })
+  });
   await expect(conflict).toContainText("2026年8月18日 09:20");
   await expect(conflict).toContainText("2026年8月18日 09:25");
   await expect(conflict).toContainText("2 小勺");
@@ -709,10 +715,10 @@ test("settings explain local-only storage and conflict choices preserve focus", 
   await expect(conflict).toContainText("手抓吃");
   await expect(conflict).toContainText("很喜欢");
   await expect(conflict).toContainText("不太顺利");
-  await expect(conflict).toContainText("新食材");
-  await expect(conflict).toContainText("已有食材");
-  await expect(conflict).toContainText("单独观察");
-  await expect(conflict).toContainText("非单独观察");
+  await expect(localVersion.getByText("新食材", { exact: true })).toBeVisible();
+  await expect(localVersion.getByText("单独观察", { exact: true })).toBeVisible();
+  await expect(remoteVersion.getByText("已有食材", { exact: true })).toBeVisible();
+  await expect(remoteVersion.getByText("非单独观察", { exact: true })).toBeVisible();
   await expect(conflict).toContainText("喂奶 10:20 · 提供 120 ml · 摄入 90 ml");
   await expect(conflict.getByRole("button", { name: "保留本机版本" })).toBeVisible();
   await expect(conflict.getByRole("button", { name: "保留云端版本" })).toBeVisible();

@@ -169,6 +169,11 @@ await supabase.rpc("pull_all_changes");
 Finally, create one disposable A-owned meal, record account A's signed-in ID as `A_USER_ID`, then invoke the delete RPC as account A:
 
 ```js
+const { data: { session }, error } = await supabase.auth.getSession();
+if (error) throw error;
+if (!session?.user) throw new Error("Sign in as account A before deleting cloud data");
+const A_USER_ID = session.user.id;
+
 await supabase.rpc("delete_my_cloud_data", {
   p_expected_account_id: A_USER_ID
 });
