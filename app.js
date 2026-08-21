@@ -664,6 +664,16 @@ function foodCardMarkup(food) {
   </button>`;
 }
 
+function linkedMealMarkup(entry) {
+  const title = entry.mealTitle || entry.foodName || "未命名餐食";
+  const dateTime = [entry.date, entry.mealTime].filter(Boolean).join(" · ") || "时间未记录";
+  const evidence = [entry.amount, entry.form, entry.method].filter(Boolean).join(" · ") || "本次详情未记录";
+  return `<li class="food-linked-meal" data-testid="food-linked-meal">
+    <span><strong>${escapeHtml(title)}</strong><time datetime="${escapeHtml(`${entry.date || ""}T${entry.mealTime || ""}`)}">${escapeHtml(dateTime)}</time></span>
+    <small>${escapeHtml(evidence)}</small>
+  </li>`;
+}
+
 export async function renderFoodLibrary() {
   if (!db) return;
   foodSummaries = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId);
@@ -687,14 +697,16 @@ export function openFoodDetail(foodId, opener) {
   if (!food) return;
   selectedFoodId = food.id;
   document.querySelector("#food-detail-title").textContent = food.name;
-  const linkedDates = [...new Set(food.entries.map((entry) => entry.date).filter(Boolean))];
   document.querySelector("#foodDetailEvidence").innerHTML = `
     <dl class="food-detail-evidence">
       <div><dt>尝试记录</dt><dd>${food.count} 次</dd></div>
       <div><dt>最近形态与方式</dt><dd>${escapeHtml(food.lastEntry?.form || "未记录")} · ${escapeHtml(food.lastEntry?.method || "未记录")}</dd></div>
       <div><dt>喜欢程度</dt><dd>${escapeHtml(preferenceEvidence(food))}</dd></div>
-      <div><dt>关联餐食日期</dt><dd>${escapeHtml(linkedDates.join("、") || "暂无")}</dd></div>
-    </dl>`;
+    </dl>
+    <section class="food-linked-meals" aria-labelledby="food-linked-meals-title">
+      <h3 id="food-linked-meals-title">关联餐食</h3>
+      ${food.entries.length ? `<ol>${food.entries.map(linkedMealMarkup).join("")}</ol>` : "<p>暂无关联餐食。</p>"}
+    </section>`;
   const form = document.querySelector("#foodFlagsForm");
   ["isNew", "observeIndividually", "needsObservation", "isStable"].forEach((flag) => {
     form.elements[flag].checked = Boolean(food[flag]);

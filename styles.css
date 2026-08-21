@@ -1168,6 +1168,55 @@ button.status-pill {
   margin: 0;
 }
 
+.food-linked-meals {
+  margin: 18px 0;
+}
+
+.food-linked-meals h3 {
+  margin-bottom: 10px;
+}
+
+.food-linked-meals ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.food-linked-meal {
+  display: grid;
+  gap: 6px;
+  padding: 11px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.food-linked-meal span {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.food-linked-meal strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.food-linked-meal time,
+.food-linked-meal small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.food-linked-meal time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .flag-fieldset {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

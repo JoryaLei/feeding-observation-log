@@ -616,12 +616,14 @@ test("food library renders evidence, combines flags, and persists user status", 
   await completeFoodEntry(drawer, 0, {
     name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
   });
+  await drawer.getByLabel("辅食时间").fill("09:10");
   await drawer.getByTestId("save-meal").click();
   await page.getByTestId("add-meal-primary").click();
   drawer = page.locator("#mealDrawer");
   await completeFoodEntry(drawer, 0, {
     name: "南瓜", amount: "3 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "很喜欢"
   });
+  await drawer.getByLabel("辅食时间").fill("12:20");
   await drawer.getByTestId("save-meal").click();
 
   await page.locator('[data-page-target="foods"]:visible').first().click();
@@ -632,6 +634,12 @@ test("food library renders evidence, combines flags, and persists user status", 
   await expect(card).toContainText("喜欢");
   await card.click();
   const detail = page.locator("#foodDetailDrawer");
+  await expect(detail.getByRole("heading", { name: "关联餐食" })).toBeVisible();
+  await expect(detail.getByTestId("food-linked-meal")).toHaveCount(2);
+  await expect(detail.getByTestId("food-linked-meal").first()).toContainText("南瓜");
+  await expect(detail.getByTestId("food-linked-meal").first()).toContainText("12:20");
+  await expect(detail.getByTestId("food-linked-meal").first()).toContainText("3 小勺 · 碎末/颗粒 · 手抓吃");
+  await expect(detail.getByTestId("food-linked-meal").nth(1)).toContainText("09:10");
   await detail.getByLabel("需观察").check();
   await detail.getByLabel("已稳定").check();
   await detail.getByRole("button", { name: "保存状态" }).click();

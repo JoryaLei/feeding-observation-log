@@ -141,6 +141,8 @@ test("food summaries derive history and food flags create a food operation", asy
   assert.equal(beforeFlags.lastEntry.id, "entry-1");
   assert.equal(beforeFlags.lastEntry.date, "2026-08-18");
   assert.equal(beforeFlags.lastEntry.mealTime, "09:10");
+  assert.equal(beforeFlags.lastEntry.mealId, "meal-1");
+  assert.equal(beforeFlags.lastEntry.mealTitle, "南瓜");
 
   await setFoodFlags(db, "food-1", { needsObservation: true, isNew: false });
   const [summary] = await listFoodSummaries(db);
