@@ -685,7 +685,10 @@ export async function renderSettings(state = syncService?.getState()) {
   const authButton = document.querySelector('[data-testid="auth-open"]');
   authButton.hidden = !configured || Boolean(accountId && accountId !== "local");
   const syncButton = document.querySelector('[data-testid="sync-now"]');
-  syncButton.disabled = !configured || !accountId || accountId === "local";
+  const canSync = configured && Boolean(accountId) && accountId !== "local";
+  syncButton.disabled = false;
+  syncButton.dataset.canSync = String(canSync);
+  syncButton.setAttribute("aria-disabled", String(!canSync));
   syncButton.textContent = pending.length ? `立即同步（${pending.length}）` : "立即同步";
   const signOutButton = document.querySelector('[data-testid="sign-out"]');
   signOutButton.hidden = !accountId || accountId === "local";
@@ -1335,6 +1338,10 @@ document.querySelector('[data-testid="food-search"]').addEventListener("input", 
   renderFoodLibrary().catch(() => {});
 });
 document.querySelector('[data-testid="sync-now"]').addEventListener("click", (event) => {
+  if (event.currentTarget.dataset.canSync !== "true") {
+    showToast(syncService.isConfigured() ? "请先登录后再同步" : "当前仅保存在这台设备");
+    return;
+  }
   syncService.syncNow().then((state) => {
     if (state?.status === "conflict") return openPendingConflict(event.currentTarget);
     return renderSettings(state);

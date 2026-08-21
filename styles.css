@@ -357,6 +357,16 @@ button:disabled {
   opacity: 0.52;
 }
 
+button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button[aria-disabled="true"]:hover,
+button[aria-disabled="true"]:active {
+  transform: none;
+}
+
 button:disabled:hover,
 button:disabled:active {
   transform: none;

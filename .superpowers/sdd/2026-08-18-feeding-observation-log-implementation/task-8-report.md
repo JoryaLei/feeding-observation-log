@@ -37,3 +37,29 @@
 
 - Spec compliance: PASS with one verification gap. The implementation covers Task 8 behavior and safety requirements; focused browser execution remains unconfirmed in this environment.
 - Task quality: PASS with browser QA pending. Unit coverage and static checks are clean, and the remaining risk is limited to rendered interaction verification across the requested desktop/mobile cases.
+
+## Fix Round 1/5
+
+### Finding
+
+- The conflict dialog retained `立即同步` as its opener, but Settings applied the native `disabled` attribute in local-only or unsynced states. A disabled button cannot receive focus, so Escape closed the dialog without restoring focus to the trigger.
+
+### Fix
+
+- `立即同步` now remains focusable and communicates unavailable state with `aria-disabled="true"` plus disabled styling.
+- The click handler guards `data-can-sync` and returns a fixed local/login message without attempting synchronization when unavailable.
+- Conflict rendering can therefore retain the actual sync trigger and `returnDialogFocus` can restore focus after Escape in mocked, local-only, and active-sync states.
+
+### Evidence
+
+- `pnpm test:unit`: PASS, 40 passed / 0 failed.
+- `node --check app.js`: PASS.
+- `node --check js/local-db.js`: PASS.
+- `node --check js/supabase-sync.js`: PASS.
+- `git diff --check`: PASS.
+- Focused desktop Settings Playwright: browser re-test delegated to the parent task after repeated command interruptions. The supplied behavioral assertion was not weakened, and this fix commit does not claim a browser pass.
+
+### Verdicts
+
+- Spec compliance after fix: PASS with the existing browser-execution gap. Escape focus restoration now has a valid focusable trigger while preserving unavailable sync semantics.
+- Task quality after fix: PASS with browser confirmation pending. The change is scoped to accessibility state, guarded activation, and matching visual treatment; unit and static checks remain clean.
