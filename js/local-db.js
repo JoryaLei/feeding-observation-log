@@ -289,12 +289,14 @@ export async function listFoodSummaries(db) {
   const mealsById = new Map(meals.filter((meal) => !meal.deletedAt).map((meal) => [meal.id, meal]));
   const visibleEntries = entries.filter((entry) => !entry.deletedAt).flatMap((entry) => {
     const meal = mealsById.get(entry.mealId);
+    if (!meal || entry.accountId !== meal.accountId) return [];
     return meal ? [{
       ...entry,
       date: meal.date,
       mealTime: meal.mealTime,
       mealTitle: meal.title,
-      mealCreatedAt: meal.createdAt
+      mealCreatedAt: meal.createdAt,
+      mealAccountId: meal.accountId
     }] : [];
   });
   const collator = new Intl.Collator("zh-CN");

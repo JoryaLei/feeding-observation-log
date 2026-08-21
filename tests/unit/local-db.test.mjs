@@ -172,6 +172,53 @@ test("food summary picks the newer meal when meal times are equal", async () => 
   db.close();
 });
 
+test("food summaries and linked meals never cross account boundaries for the same food name", async () => {
+  const db = await freshDb();
+  const accountA = "account-a";
+  const accountB = "account-b";
+  await saveMealBundle(db, {
+    meal: { id: "meal-a", accountId: accountA, date: "2026-08-18", mealTime: "09:10", title: "A 的南瓜餐", version: 1 },
+    entries: [{ id: "entry-a", accountId: accountA, mealId: "meal-a", foodId: "food-a", foodName: " 南瓜 ", amount: "A 的 2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢", isSmooth: true }],
+    milkFeed: null
+  });
+  await saveMealBundle(db, {
+    meal: { id: "meal-b", accountId: accountB, date: "2026-08-19", mealTime: "10:20", title: "B 的南瓜餐", version: 1 },
+    entries: [{ id: "entry-b", accountId: accountB, mealId: "meal-b", foodId: "food-b", foodName: "南瓜", amount: "B 的 3 小勺", form: "糖状", method: "手抓吃", preference: "很喜欢", isSmooth: true }],
+    milkFeed: null
+  });
+
+  const summariesBeforePoison = await listFoodSummaries(db);
+  const foodA = summariesBeforePoison.find((food) => food.accountId === accountA);
+  const foodB = summariesBeforePoison.find((food) => food.accountId === accountB);
+  const transaction = db.transaction("foodEntries", "readwrite");
+  transaction.objectStore("foodEntries").put({
+    id: "entry-b-linked-to-a", accountId: accountB, mealId: "meal-a", foodId: foodB.id,
+    foodName: "南瓜", amount: "不可泄露 A 餐", form: "其他", method: "其他", preference: "一般", isSmooth: false
+  });
+  transaction.objectStore("foodEntries").put({
+    id: "entry-a-linked-to-b", accountId: accountA, mealId: "meal-b", foodId: foodB.id,
+    foodName: "南瓜", amount: "不可泄露 B 餐", form: "其他", method: "其他", preference: "一般", isSmooth: false
+  });
+  await new Promise((resolve, reject) => {
+    transaction.addEventListener("complete", resolve, { once: true });
+    transaction.addEventListener("error", () => reject(transaction.error), { once: true });
+    transaction.addEventListener("abort", () => reject(transaction.error), { once: true });
+  });
+
+  const summaries = await listFoodSummaries(db);
+  const accountASummary = summaries.find((food) => food.id === foodA.id);
+  const accountBSummary = summaries.find((food) => food.id === foodB.id);
+  assert.deepEqual(accountASummary.entries.map((entry) => [entry.mealId, entry.mealTitle, entry.amount]), [
+    ["meal-a", "A 的南瓜餐", "A 的 2 小勺"]
+  ]);
+  assert.deepEqual(accountBSummary.entries.map((entry) => [entry.mealId, entry.mealTitle, entry.amount]), [
+    ["meal-b", "B 的南瓜餐", "B 的 3 小勺"]
+  ]);
+  assert.equal(accountASummary.count, 1);
+  assert.equal(accountBSummary.count, 1);
+  db.close();
+});
+
 test("soft deleting a meal hides its bundle, tombstones children, and recalculates food summaries", async () => {
   const db = await freshDb();
   await saveMealBundle(db, mealBundle());

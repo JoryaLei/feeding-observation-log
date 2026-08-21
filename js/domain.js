@@ -120,8 +120,15 @@ export function validateMealDraft(draft) {
 }
 
 export function summarizeFood(food, entries) {
+  const foodAccountId = food?.accountId;
   const matchingEntries = (entries ?? [])
-    .filter((entry) => entry.foodId === food?.id || normalizeFoodName(entry.foodName) === normalizeFoodName(food?.name ?? food?.foodName))
+    .filter((entry) => {
+      const belongsToFood = entry.foodId === food?.id
+        || normalizeFoodName(entry.foodName) === normalizeFoodName(food?.name ?? food?.foodName);
+      if (!belongsToFood) return false;
+      if (!foodAccountId) return true;
+      return entry.accountId === foodAccountId && entry.mealAccountId === foodAccountId;
+    })
     .slice()
     .sort((left, right) => (
       String(right.date ?? "").localeCompare(String(left.date ?? ""))
