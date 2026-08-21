@@ -780,7 +780,14 @@ async function submitDataAction(event) {
       showToast("云端记录已删除；本机副本仍保留");
     } else {
       await clearAccountLocalData(db, activeAccountId);
-      await Promise.all([renderTodayPage(), renderHistoryPage(), renderFoodLibrary(), renderSyncStatus()]);
+      const state = await syncService.resumeAuthenticatedSession();
+      await Promise.all([
+        renderTodayPage(),
+        renderHistoryPage(),
+        renderFoodLibrary(),
+        renderSyncStatus(state),
+        renderSettings(state)
+      ]);
       showToast("当前账号的本机记录已清除");
     }
     closeDialog(document.querySelector("#dataActionDialog"));

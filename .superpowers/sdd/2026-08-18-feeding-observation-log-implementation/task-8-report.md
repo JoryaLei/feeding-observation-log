@@ -63,3 +63,28 @@
 
 - Spec compliance after fix: PASS with the existing browser-execution gap. Escape focus restoration now has a valid focusable trigger while preserving unavailable sync semantics.
 - Task quality after fix: PASS with browser confirmation pending. The change is scoped to accessibility state, guarded activation, and matching visual treatment; unit and static checks remain clean.
+
+## Fix Round 2/5
+
+### Finding
+
+- A rejected authenticated-account switch retained the old `activeAccountId`. After the user explicitly cleared that old account's local records and queue, the service did not reapply the already-authenticated session, leaving sync in `session_account_mismatch` until reload or another sign-in event.
+
+### Fix
+
+- Added `resumeAuthenticatedSession()` to re-read the current authenticated session and pass it through the existing account-switch guard.
+- The explicit `清除本机记录` confirmation now clears only the current account's local entities and queue, then resumes the current session and refreshes page, sync, and settings state from the resulting account state.
+- No switch occurs before clearing succeeds; the continuation uses `applyAccount` and `syncNow`, so an uncleared queue remains a hard block and cannot be uploaded under the new account.
+
+### Evidence
+
+- Added focused unit coverage: `clearing a blocked account's local queue resumes the authenticated session without cross-account upload`.
+- `pnpm test:unit`: PASS, 41 passed / 0 failed.
+- `node --check app.js`: PASS.
+- `node --check js/supabase-sync.js`: PASS.
+- `git diff --check`: PASS.
+
+### Verdicts
+
+- Spec compliance after fix: PASS. The blocked account flow now has an explicit, account-safe clear-and-continue path without cross-account queue upload.
+- Task quality after fix: PASS. Recovery is deliberate, tested at the sync boundary, and uses the existing account ownership rules rather than bypassing them.

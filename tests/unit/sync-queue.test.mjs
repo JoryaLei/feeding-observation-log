@@ -8,6 +8,7 @@ import {
 } from "../../js/sync-queue.js";
 import { createSyncService } from "../../js/supabase-sync.js";
 import {
+  clearAccountLocalData,
   listPendingOperations,
   openObservationDb,
   saveMealBundle,
@@ -282,6 +283,28 @@ test("account switching is blocked while the active account has queued operation
   const service = createSyncService({ db, client: createClient([]), accountId, retryDelays: [] });
 
   assert.deepEqual(await service.switchAccount("account-2"), { allowed: false, reason: "pending_operations" });
+  db.close();
+});
+
+test("clearing a blocked account's local queue resumes the authenticated session without cross-account upload", async () => {
+  const db = await freshDb();
+  const nextAccountId = "account-2";
+  await saveMealBundle(db, bundle("meal-1", "旧账号南瓜", 0, accountId));
+  const client = createClient([{ data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }], nextAccountId);
+  const service = createSyncService({ db, client, accountId, retryDelays: [] });
+
+  const blocked = await service.syncNow();
+  assert.equal(blocked.reason, "session_account_mismatch");
+  assert.equal(service.getState().accountId, accountId);
+  assert.equal((await listPendingOperations(db, accountId)).length, 1);
+
+  await clearAccountLocalData(db, accountId);
+  const resumed = await service.resumeAuthenticatedSession();
+
+  assert.equal(resumed.status, "synced");
+  assert.equal(service.getState().accountId, nextAccountId);
+  assert.equal((await listPendingOperations(db, accountId)).length, 0);
+  assert.deepEqual(client.calls.map((call) => call.name), ["pull_all_changes"]);
   db.close();
 });
 

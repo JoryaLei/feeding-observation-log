@@ -241,6 +241,17 @@ export function createSyncService({
     return data;
   }
 
+  async function resumeAuthenticatedSession() {
+    const activeClient = await ensureClient();
+    if (!activeClient) return { status, accountId: activeAccountId };
+    const { data, error } = await activeClient.auth.getSession();
+    if (error) return scheduleRetry(error);
+    activeEmail = data?.session?.user?.email ?? null;
+    const accountResult = await applyAccount(data?.session?.user?.id ?? null);
+    if (accountResult?.allowed && !accountResult.unchanged) return syncNow();
+    return { status, accountId: activeAccountId, ...(activeEmail ? { email: activeEmail } : {}), ...detail };
+  }
+
   async function signOut() {
     const activeClient = await ensureClient();
     if (!activeClient) return emit("local_only");
@@ -273,6 +284,7 @@ export function createSyncService({
     syncNow,
     retry: syncNow,
     signInWithEmail,
+    resumeAuthenticatedSession,
     signOut,
     switchAccount: async (nextAccountId) => {
       const result = await applyAccount(nextAccountId);
