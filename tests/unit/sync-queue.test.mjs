@@ -36,15 +36,26 @@ function bundle(id, title, version = 0, owner = accountId) {
 function createClient(responses, sessionAccountId = accountId) {
   const calls = [];
   const currentAccount = () => (typeof sessionAccountId === "function" ? sessionAccountId() : sessionAccountId);
+  let authStateChange = null;
   return {
     calls,
+    async emitAuthStateChange() {
+      const current = currentAccount();
+      const user = typeof current === "object" ? current : current ? { id: current } : null;
+      authStateChange?.("SIGNED_IN", user ? { user } : null);
+      await Promise.resolve();
+      await Promise.resolve();
+    },
     auth: {
       getSession: async () => {
         const current = currentAccount();
         const user = typeof current === "object" ? current : current ? { id: current } : null;
         return { data: { session: user ? { user } : null }, error: null };
       },
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } })
+      onAuthStateChange: (callback) => {
+        authStateChange = callback;
+        return { data: { subscription: { unsubscribe() {} } } };
+      }
     },
     rpc: async (name, args) => {
       calls.push({ name, args });
@@ -321,6 +332,42 @@ test("clearing a blocked account's local queue resumes the authenticated session
   assert.equal(service.getState().accountId, nextAccountId);
   assert.equal((await listPendingOperations(db, accountId)).length, 0);
   assert.deepEqual(client.calls.map((call) => call.name), ["pull_all_changes"]);
+  db.close();
+});
+
+test("returning authentication to the retained account emits the cleared pending-switch state", async () => {
+  const db = await freshDb();
+  const nextAccountId = "account-2";
+  let currentSession = { id: accountId, email: "old@example.com" };
+  const states = [];
+  const client = createClient([], () => currentSession);
+  const service = createSyncService({
+    db,
+    client,
+    accountId,
+    onStateChange: (state) => states.push(state),
+    retryDelays: []
+  });
+
+  await service.initialize();
+  await saveMealBundle(db, bundle("meal-1", "旧账号南瓜", 0, accountId));
+  currentSession = { id: nextAccountId, email: "new@example.com" };
+  const blocked = await service.syncNow();
+
+  assert.equal(blocked.pendingSessionSwitch, true);
+  assert.equal(states.at(-1).pendingSessionSwitch, true);
+  currentSession = { id: accountId, email: "old@example.com" };
+  await client.emitAuthStateChange();
+
+  assert.deepEqual(states.at(-1), {
+    status: "pending",
+    accountId,
+    email: "old@example.com",
+    reason: "pending_operations",
+    canRetry: true
+  });
+  assert.equal(service.getState().pendingSessionSwitch, undefined);
+  assert.deepEqual(client.calls, []);
   db.close();
 });
 

@@ -114,3 +114,29 @@
 
 - Spec compliance after fix: PASS. The UI no longer attributes visible, exportable, or clearable local data to an unaccepted authenticated session.
 - Task quality after fix: PASS. Identity display, action eligibility, and the data target now derive from the same accepted local-data account, with focused recovery coverage.
+
+## Fix Round 4/5
+
+### Finding
+
+- If authentication returned to the retained active account while a different-account switch was pending, `applyAuthenticatedSession()` cleared its internal `pendingSessionAccountId` but emitted no state when the accepted email was unchanged. The auth callback therefore left Settings rendered with the stale waiting-to-switch state, keeping sync and cloud deletion unavailable even though the retained account had been accepted again.
+
+### Fix
+
+- `applyAuthenticatedSession()` now records whether it is clearing a pending session switch and emits the accepted state when either that switch flag was cleared or the accepted email changed.
+- The active account and email remain those of the accepted local-data identity throughout. Returning to the retained account does not upload queued data, bypass the account guard, or initiate a new sync from the auth callback because `applyAccount()` still reports the account as unchanged.
+- The test client can now deliver its registered auth-state callback. Focused coverage reproduces account A with queued data, blocks account B, returns authentication to account A with the same email, and verifies the final emitted state removes `pendingSessionSwitch` without making any RPC call.
+
+### Evidence
+
+- Focused unit test `returning authentication to the retained account emits the cleared pending-switch state`: PASS.
+- `pnpm test:unit`: PASS, 42 passed / 0 failed.
+- `node --check js/supabase-sync.js`: PASS.
+- `node --check app.js`: PASS.
+- `git diff --check`: PASS.
+- Browser tests: NOT RUN, as required for this fix round.
+
+### Verdicts
+
+- Spec compliance after fix: PASS. Settings now receives the accepted retained-account state immediately, while account ownership and pending-queue isolation remain unchanged.
+- Task quality after fix: PASS. The change adds one narrowly scoped emission condition and regression coverage at the auth callback boundary; it introduces no new sync or destructive action path.

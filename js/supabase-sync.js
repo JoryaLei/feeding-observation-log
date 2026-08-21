@@ -151,10 +151,12 @@ export function createSyncService({
       return result;
     }
 
+    const clearedPendingSessionSwitch = pendingSessionAccountId !== null;
     pendingSessionAccountId = null;
     const nextEmail = session?.user?.email ?? null;
-    if (activeEmail !== nextEmail) {
-      activeEmail = nextEmail;
+    const emailChanged = activeEmail !== nextEmail;
+    activeEmail = nextEmail;
+    if (clearedPendingSessionSwitch || emailChanged) {
       emit(status, detail);
     }
     return result;
