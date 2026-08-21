@@ -703,10 +703,10 @@ test("settings explain local-only storage and conflict choices preserve focus", 
   }, document.querySelector('[data-testid="sync-now"]')));
   const conflict = page.locator("#conflictDialog");
   const localVersion = conflict.locator("#conflictVersions > section").filter({
-    has: conflict.getByRole("heading", { name: "本机版本", exact: true })
+    has: page.getByRole("heading", { name: "本机版本", exact: true })
   });
   const remoteVersion = conflict.locator("#conflictVersions > section").filter({
-    has: conflict.getByRole("heading", { name: "云端版本", exact: true })
+    has: page.getByRole("heading", { name: "云端版本", exact: true })
   });
   await expect(conflict).toContainText("2026年8月18日 09:20");
   await expect(conflict).toContainText("2026年8月18日 09:25");
