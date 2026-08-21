@@ -88,3 +88,29 @@
 
 - Spec compliance after fix: PASS. The blocked account flow now has an explicit, account-safe clear-and-continue path without cross-account queue upload.
 - Task quality after fix: PASS. Recovery is deliberate, tested at the sync boundary, and uses the existing account ownership rules rather than bypassing them.
+
+## Fix Round 3/5
+
+### Finding
+
+- When a new authenticated session was blocked by the current account's pending queue, the service updated `activeEmail` before the account switch was accepted. Settings could therefore show the new identity while export and local clearing still targeted the old `activeAccountId`.
+
+### Fix
+
+- Session identity is now applied through `applyAuthenticatedSession()`. It updates the active email only after the account switch guard accepts the session.
+- A blocked switch emits `pendingSessionSwitch` while preserving the current local-data account and its email. Settings labels that data as current local records, explains that another account is waiting, and disables sync plus cloud deletion.
+- Export and explicit local clearing continue to use the preserved data account. After clearing, `resumeAuthenticatedSession()` accepts the waiting session through the same guard and then syncs that new account.
+
+### Evidence
+
+- Extended focused queue recovery coverage to initialize the old identity, block a changed session, assert the old account/email remain active, then clear and resume the new account without upload.
+- Updated the existing mismatched-session assertion to verify the deliberate `pending_operations` and `pendingSessionSwitch` state.
+- `pnpm test:unit`: PASS, 41 passed / 0 failed.
+- `node --check app.js`: PASS.
+- `node --check js/supabase-sync.js`: PASS.
+- `git diff --check`: PASS.
+
+### Verdicts
+
+- Spec compliance after fix: PASS. The UI no longer attributes visible, exportable, or clearable local data to an unaccepted authenticated session.
+- Task quality after fix: PASS. Identity display, action eligibility, and the data target now derive from the same accepted local-data account, with focused recovery coverage.

@@ -667,6 +667,7 @@ async function saveFoodFlags(event) {
 }
 
 function safeSyncNotice(state) {
+  if (state?.pendingSessionSwitch) return "另一个账号正在等待切换。请先同步或导出本机记录，再清除本机记录后继续。";
   if (state?.reason === "pending_operations" || state?.reason === "session_account_mismatch") return "先同步或导出本机记录，再切换账号。";
   if (state?.reason === "local_data_conflict") return "本机记录与该账号已有数据无法自动合并，请先导出本机记录。";
   if (state?.status === "failed") return "同步暂时未完成，请稍后重试。";
@@ -678,14 +679,18 @@ export async function renderSettings(state = syncService?.getState()) {
   const configured = syncService.isConfigured();
   const accountId = state?.accountId;
   const pending = await listPendingOperations(db, accountId ?? "local");
-  document.querySelector("#accountIdentity").textContent = state?.email || (accountId && accountId !== "local" ? "已登录" : "未登录");
-  document.querySelector("#syncDescription").textContent = configured
+  document.querySelector("#accountIdentity").textContent = state?.pendingSessionSwitch
+    ? (state?.email ? `当前本机记录：${state.email}` : "当前本机记录待处理")
+    : (state?.email || (accountId && accountId !== "local" ? "已登录" : "未登录"));
+  document.querySelector("#syncDescription").textContent = state?.pendingSessionSwitch
+    ? "当前本机记录仍保留在原账号下；完成处理后会继续切换。"
+    : configured
     ? "登录后自动同步；离线记录会在网络恢复后继续上传。"
     : "仅保存在这台设备。当前没有配置云端同步。";
   const authButton = document.querySelector('[data-testid="auth-open"]');
   authButton.hidden = !configured || Boolean(accountId && accountId !== "local");
   const syncButton = document.querySelector('[data-testid="sync-now"]');
-  const canSync = configured && Boolean(accountId) && accountId !== "local";
+  const canSync = configured && Boolean(accountId) && accountId !== "local" && !state?.pendingSessionSwitch;
   syncButton.disabled = false;
   syncButton.dataset.canSync = String(canSync);
   syncButton.setAttribute("aria-disabled", String(!canSync));
@@ -695,7 +700,7 @@ export async function renderSettings(state = syncService?.getState()) {
   const notice = document.querySelector("#accountNotice");
   notice.textContent = safeSyncNotice(state);
   notice.hidden = !notice.textContent;
-  document.querySelector('[data-confirm-data-action="cloud"]').disabled = !configured || !accountId || accountId === "local";
+  document.querySelector('[data-confirm-data-action="cloud"]').disabled = !configured || !accountId || accountId === "local" || Boolean(state?.pendingSessionSwitch);
 }
 
 export function openAuthDialog(opener) {

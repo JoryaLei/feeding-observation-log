@@ -35,10 +35,15 @@ function bundle(id, title, version = 0, owner = accountId) {
 
 function createClient(responses, sessionAccountId = accountId) {
   const calls = [];
+  const currentAccount = () => (typeof sessionAccountId === "function" ? sessionAccountId() : sessionAccountId);
   return {
     calls,
     auth: {
-      getSession: async () => ({ data: { session: sessionAccountId ? { user: { id: sessionAccountId } } : null }, error: null }),
+      getSession: async () => {
+        const current = currentAccount();
+        const user = typeof current === "object" ? current : current ? { id: current } : null;
+        return { data: { session: user ? { user } : null }, error: null };
+      },
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } })
     },
     rpc: async (name, args) => {
@@ -212,7 +217,13 @@ test("a mismatched authenticated session cannot flush another active account's q
   const service = createSyncService({ db, client, accountId: activeAccountId, retryDelays: [] });
 
   const result = await service.syncNow();
-  assert.deepEqual(result, { status: "pending", accountId: activeAccountId, reason: "session_account_mismatch", canRetry: true });
+  assert.deepEqual(result, {
+    status: "pending",
+    accountId: activeAccountId,
+    reason: "pending_operations",
+    canRetry: true,
+    pendingSessionSwitch: true
+  });
   assert.deepEqual(client.calls, []);
   assert.equal((await listPendingOperations(db, activeAccountId)).length, 1);
   db.close();
@@ -289,13 +300,18 @@ test("account switching is blocked while the active account has queued operation
 test("clearing a blocked account's local queue resumes the authenticated session without cross-account upload", async () => {
   const db = await freshDb();
   const nextAccountId = "account-2";
-  await saveMealBundle(db, bundle("meal-1", "旧账号南瓜", 0, accountId));
-  const client = createClient([{ data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }], nextAccountId);
+  let currentSession = { id: accountId, email: "old@example.com" };
+  const client = createClient([{ data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null }], () => currentSession);
   const service = createSyncService({ db, client, accountId, retryDelays: [] });
 
+  await service.initialize();
+  await saveMealBundle(db, bundle("meal-1", "旧账号南瓜", 0, accountId));
+  currentSession = { id: nextAccountId, email: "new@example.com" };
+
   const blocked = await service.syncNow();
-  assert.equal(blocked.reason, "session_account_mismatch");
+  assert.equal(blocked.pendingSessionSwitch, true);
   assert.equal(service.getState().accountId, accountId);
+  assert.equal(service.getState().email, "old@example.com");
   assert.equal((await listPendingOperations(db, accountId)).length, 1);
 
   await clearAccountLocalData(db, accountId);

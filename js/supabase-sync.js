@@ -41,6 +41,7 @@ export function createSyncService({
   let supabase = client;
   let activeAccountId = accountId;
   let activeEmail = null;
+  let pendingSessionAccountId = null;
   let status = configured(runtimeConfig) || client ? "pending" : "local_only";
   let detail = null;
   let retryAttempt = 0;
@@ -48,10 +49,20 @@ export function createSyncService({
   let authSubscription = null;
   let syncInFlight = null;
 
+  function currentState() {
+    return {
+      status,
+      accountId: activeAccountId,
+      ...(activeEmail ? { email: activeEmail } : {}),
+      ...(pendingSessionAccountId ? { pendingSessionSwitch: true } : {}),
+      ...detail
+    };
+  }
+
   function emit(nextStatus, nextDetail = null) {
     status = nextStatus;
     detail = nextDetail;
-    const state = { status, accountId: activeAccountId, ...(activeEmail ? { email: activeEmail } : {}), ...detail };
+    const state = currentState();
     onStateChange(state);
     return state;
   }
@@ -121,17 +132,43 @@ export function createSyncService({
     return { allowed: true };
   }
 
+  async function applyAuthenticatedSession(session) {
+    const nextAccountId = session?.user?.id ?? null;
+    if (!nextAccountId) {
+      const result = await applyAccount(null);
+      if (!activeAccountId) {
+        activeEmail = null;
+        pendingSessionAccountId = null;
+        emit(status, detail);
+      }
+      return result;
+    }
+
+    const result = await applyAccount(nextAccountId);
+    if (!result?.allowed) {
+      pendingSessionAccountId = nextAccountId;
+      emit("pending", { reason: result?.reason ?? "session_account_mismatch", canRetry: true });
+      return result;
+    }
+
+    pendingSessionAccountId = null;
+    const nextEmail = session?.user?.email ?? null;
+    if (activeEmail !== nextEmail) {
+      activeEmail = nextEmail;
+      emit(status, detail);
+    }
+    return result;
+  }
+
   async function initialize() {
     const activeClient = await ensureClient();
     if (!activeClient) return { status, accountId: activeAccountId };
     const { data, error } = await activeClient.auth.getSession();
     if (error) return scheduleRetry(error);
-    activeEmail = data?.session?.user?.email ?? null;
-    const accountResult = await applyAccount(data?.session?.user?.id ?? null);
+    const accountResult = await applyAuthenticatedSession(data?.session ?? null);
     authSubscription?.unsubscribe?.();
     const registration = activeClient.auth.onAuthStateChange((_event, session) => {
-      activeEmail = session?.user?.email ?? null;
-      applyAccount(session?.user?.id ?? null)
+      applyAuthenticatedSession(session)
         .then((result) => result?.allowed && !result.unchanged ? syncNow() : result)
         .catch((error) => emit("failed", { error: toErrorMessage(error), canRetry: true }));
     });
@@ -165,18 +202,11 @@ export function createSyncService({
     if (!activeClient) return { status, accountId: activeAccountId };
     const { data: sessionData, error: sessionError } = await activeClient.auth.getSession();
     if (sessionError) return scheduleRetry(sessionError);
-    const sessionAccountId = sessionData?.session?.user?.id ?? null;
-    activeEmail = sessionData?.session?.user?.email ?? activeEmail;
-    if (!activeAccountId) {
-      await applyAccount(sessionAccountId);
-      if (!activeAccountId) return { status, accountId: activeAccountId };
-    }
-    if (!sessionAccountId) {
-      return emit("pending", { reason: "sign_in_required", canRetry: true });
-    }
-    if (sessionAccountId !== activeAccountId) {
-      return emit("pending", { reason: "session_account_mismatch", canRetry: true });
-    }
+    const session = sessionData?.session ?? null;
+    const sessionAccountId = session?.user?.id ?? null;
+    const accountResult = await applyAuthenticatedSession(session);
+    if (!sessionAccountId || !accountResult?.allowed || !activeAccountId) return currentState();
+    if (sessionAccountId !== activeAccountId) return emit("pending", { reason: "session_account_mismatch", canRetry: true });
 
     emit("syncing");
     const operations = await listPendingOperations(db, activeAccountId);
@@ -246,10 +276,9 @@ export function createSyncService({
     if (!activeClient) return { status, accountId: activeAccountId };
     const { data, error } = await activeClient.auth.getSession();
     if (error) return scheduleRetry(error);
-    activeEmail = data?.session?.user?.email ?? null;
-    const accountResult = await applyAccount(data?.session?.user?.id ?? null);
+    const accountResult = await applyAuthenticatedSession(data?.session ?? null);
     if (accountResult?.allowed && !accountResult.unchanged) return syncNow();
-    return { status, accountId: activeAccountId, ...(activeEmail ? { email: activeEmail } : {}), ...detail };
+    return currentState();
   }
 
   async function signOut() {
@@ -295,7 +324,7 @@ export function createSyncService({
     deleteMyCloudData: deleteCloudData,
     listConflicts: () => activeAccountId ? listMealConflicts(db, activeAccountId) : Promise.resolve([]),
     isConfigured: () => configured(runtimeConfig) || Boolean(supabase),
-    getState: () => ({ status, accountId: activeAccountId, ...(activeEmail ? { email: activeEmail } : {}), ...detail }),
+    getState: currentState,
     dispose() {
       clearRetry();
       authSubscription?.unsubscribe?.();
