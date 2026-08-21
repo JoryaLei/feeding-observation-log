@@ -151,19 +151,20 @@
             <input type="search" placeholder="输入食材名称" data-testid="food-search" />
           </label>
           <div class="filter-row" aria-label="食材状态筛选">
-            <button class="status-pill status-pill--actual" type="button" aria-pressed="false"><span class="status-dot" aria-hidden="true"></span>新食材</button>
-            <button class="status-pill status-pill--corrected" type="button" aria-pressed="false"><span class="status-dot" aria-hidden="true"></span>单独观察</button>
-            <button class="status-pill status-pill--corrected" type="button" aria-pressed="false"><span class="status-dot" aria-hidden="true"></span>需观察</button>
-            <button class="status-pill status-pill--mint" type="button" aria-pressed="false"><span class="status-dot" aria-hidden="true"></span>已稳定</button>
+            <button class="status-pill status-pill--actual" type="button" aria-pressed="false" data-food-filter="isNew"><span class="status-dot" aria-hidden="true"></span>新食材</button>
+            <button class="status-pill status-pill--corrected" type="button" aria-pressed="false" data-food-filter="observeIndividually"><span class="status-dot" aria-hidden="true"></span>单独观察</button>
+            <button class="status-pill status-pill--corrected" type="button" aria-pressed="false" data-food-filter="needsObservation"><span class="status-dot" aria-hidden="true"></span>需观察</button>
+            <button class="status-pill status-pill--mint" type="button" aria-pressed="false" data-food-filter="isStable"><span class="status-dot" aria-hidden="true"></span>已稳定</button>
           </div>
         </div>
-        <section class="empty-panel sticker-card" aria-labelledby="foods-empty-title">
+        <section class="empty-panel sticker-card" id="foodsEmpty" aria-labelledby="foods-empty-title">
           <div>
             <h2 id="foods-empty-title">食材会从第一餐开始积累</h2>
             <p>记录后可在这里回看尝试次数、最近形态、进食方式和你设置的状态。</p>
           </div>
           <button class="primary-button" type="button" data-page-target="today">去记录第一餐</button>
         </section>
+        <div class="food-library-grid" id="foodLibraryGrid" data-testid="food-library" hidden></div>
       </section>
 
       <section class="page-section" id="page-settings" data-page-panel="settings" data-active="false" aria-labelledby="settings-title" hidden>
@@ -178,14 +179,16 @@
             <div class="settings-heading">
               <div>
                 <h2 id="account-title">账号与同步</h2>
-                <p>未登录</p>
+                <p id="accountIdentity">未登录</p>
               </div>
               <span class="sync-indicator" data-sync-state="local"><span class="sync-dot" aria-hidden="true"></span><span>仅保存在这台设备</span></span>
             </div>
-            <p>登录后可在其他设备查看记录，并在网络可用时自动同步。</p>
+            <p id="syncDescription">仅保存在这台设备。配置同步后，可登录并在其他设备查看记录。</p>
+            <p class="inline-notice" id="accountNotice" role="status" hidden></p>
             <div class="button-row">
-              <button class="primary-button" type="button" data-open-dialog="authDialog">登录后自动同步</button>
+              <button class="primary-button" type="button" data-open-dialog="authDialog" data-testid="auth-open">登录后自动同步</button>
               <button class="secondary-button" type="button" data-testid="sync-now">立即同步</button>
+              <button class="secondary-button" type="button" data-testid="sign-out" hidden>退出登录</button>
             </div>
           </section>
           <section class="settings-section" aria-labelledby="data-title">
@@ -194,9 +197,9 @@
               <p>导出可读副本，或单独管理本机与云端记录。</p>
             </div>
             <div class="button-row">
-              <button class="secondary-button" type="button">导出数据</button>
-              <button class="secondary-button danger-button" type="button">删除云端数据</button>
-              <button class="secondary-button danger-button" type="button">清除本机数据</button>
+              <button class="secondary-button" type="button" data-export-data>导出数据</button>
+              <button class="secondary-button danger-button" type="button" data-confirm-data-action="cloud">删除云端数据</button>
+              <button class="secondary-button danger-button" type="button" data-confirm-data-action="local">清除本机数据</button>
             </div>
           </section>
         </div>
@@ -243,6 +246,28 @@
       </form>
     </dialog>
 
+    <dialog class="bottom-drawer" id="foodDetailDrawer" aria-labelledby="food-detail-title">
+      <div class="drawer-handle" aria-hidden="true"></div>
+      <div class="dialog-heading">
+        <div><p>食材记录</p><h2 id="food-detail-title">食材详情</h2></div>
+        <button class="icon-button" type="button" data-close-dialog aria-label="关闭食材详情" title="关闭">×</button>
+      </div>
+      <div id="foodDetailEvidence"></div>
+      <form class="dialog-form" id="foodFlagsForm">
+        <fieldset class="flag-fieldset">
+          <legend>由你设置的状态</legend>
+          <label><input type="checkbox" name="isNew" />新食材</label>
+          <label><input type="checkbox" name="observeIndividually" />单独观察</label>
+          <label><input type="checkbox" name="needsObservation" />需观察</label>
+          <label><input type="checkbox" name="isStable" />已稳定</label>
+        </fieldset>
+        <div class="dialog-actions">
+          <button class="secondary-button" type="button" data-close-dialog>取消</button>
+          <button class="primary-button" type="submit">保存状态</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog class="bottom-drawer day-detail-dialog" id="dayDetailDialog" aria-labelledby="day-detail-title">
       <div class="drawer-handle" aria-hidden="true"></div>
       <div class="dialog-heading">
@@ -273,12 +298,12 @@
         <div><p>账号同步</p><h2 id="auth-title">登录后自动同步</h2></div>
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭登录弹窗" title="关闭">×</button>
       </div>
-      <form class="dialog-form">
-        <label>邮箱<input type="email" autocomplete="email" placeholder="name@example.com" /></label>
+      <form class="dialog-form" id="authForm" novalidate>
+        <label>邮箱<input type="email" name="email" autocomplete="email" placeholder="name@example.com" required /><span class="field-error" id="authError" hidden></span></label>
         <p>我们会发送登录链接，不需要设置密码。</p>
         <div class="dialog-actions">
           <button class="secondary-button" type="button" data-close-dialog>取消</button>
-          <button class="primary-button" type="button">发送登录链接</button>
+          <button class="primary-button" type="submit">发送登录链接</button>
         </div>
       </form>
     </dialog>
@@ -289,14 +314,26 @@
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭冲突弹窗" title="关闭">×</button>
       </div>
       <p>两个设备修改了同一餐。请选择一个版本，另一个版本不会静默覆盖。</p>
-      <div class="conflict-versions">
-        <section><h3>本机版本</h3><p>修改时间待显示</p></section>
-        <section><h3>云端版本</h3><p>修改时间待显示</p></section>
-      </div>
+      <div class="conflict-versions" id="conflictVersions"></div>
       <div class="dialog-actions">
-        <button class="secondary-button" type="button">保留云端版本</button>
-        <button class="primary-button" type="button">保留本机版本</button>
+        <button class="secondary-button" type="button" data-conflict-choice="keep-remote">保留云端版本</button>
+        <button class="primary-button" type="button" data-conflict-choice="keep-local">保留本机版本</button>
       </div>
+    </dialog>
+
+    <dialog class="modal-dialog" id="dataActionDialog" aria-labelledby="data-action-title">
+      <div class="dialog-heading">
+        <div><p>数据管理</p><h2 id="data-action-title">确认操作</h2></div>
+        <button class="icon-button" type="button" data-close-dialog aria-label="关闭数据操作确认" title="关闭">×</button>
+      </div>
+      <p id="dataActionDescription"></p>
+      <form class="dialog-form" id="dataActionForm">
+        <label><span id="dataActionPrompt"></span><input type="text" name="confirmation" autocomplete="off" /><span class="field-error" id="dataActionError" hidden></span></label>
+        <div class="dialog-actions">
+          <button class="secondary-button" type="button" data-close-dialog>取消</button>
+          <button class="primary-button danger-solid" type="submit" id="confirmDataAction">确认</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog class="modal-dialog" id="deleteMealDialog" aria-labelledby="delete-meal-title">
@@ -318,6 +355,6 @@
     <div class="sr-only" id="syncStatus" role="status" aria-live="polite">仅保存在这台设备</div>
 
     <script src="./runtime-config.js"></script>
-    <script type="module" src="./app.js?v=8"></script>
+    <script type="module" src="./app.js?v=9"></script>
   </body>
 </html>

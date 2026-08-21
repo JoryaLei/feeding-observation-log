@@ -10,12 +10,15 @@ import {
   validateMealDraft
 } from "./js/domain.js";
 import {
+  clearAccountLocalData,
+  exportAccountData,
   getMealBundle,
   listFoodSummaries,
   listMealsByDateRange,
   listPendingOperations,
   openObservationDb,
   saveMealBundle,
+  setFoodFlags,
   softDeleteMealBundle
 } from "./js/local-db.js";
 import { createSyncService } from "./js/supabase-sync.js";
@@ -46,6 +49,11 @@ let historyCursor = new Date();
 let historyBundles = [];
 let selectedHistoryDate = null;
 let pendingDeleteMealId = null;
+let foodSummaries = [];
+let selectedFoodId = null;
+let selectedConflictId = null;
+let pendingDataAction = null;
+const activeFoodFilters = new Set();
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -134,6 +142,8 @@ function setActivePage(pageId, { moveFocus = false } = {}) {
   }
   if (nextPage === "today" && db) renderTodayPage().catch(() => {});
   if (nextPage === "history" && db) renderHistoryPage().catch(() => {});
+  if (nextPage === "foods" && db) renderFoodLibrary().catch(() => {});
+  if (nextPage === "settings" && db) renderSettings().catch(() => {});
 }
 
 function setCurrentDate() {
@@ -370,6 +380,7 @@ async function openMealDrawer({ mealId = null, initialDate = null, opener = null
 }
 
 function resolveFoodSelection(index, displayName, { render = true } = {}) {
+  if (render) syncStaticDraftFields();
   const entry = mealDraft?.entries[index];
   if (!entry) return;
   const normalized = normalizeFoodName(displayName);
@@ -582,6 +593,234 @@ async function renderTodayPage() {
   summary.innerHTML = foods.map(foodStatusMarkup).join("");
   const statusTitle = document.querySelector("#status-title");
   if (statusTitle) statusTitle.textContent = foods.length ? "今天吃过的食材" : "食材状态";
+}
+
+function preferenceEvidence(food) {
+  const recent = food.entries.slice(0, 5).map((entry) => entry.preference).filter(Boolean);
+  return recent.length ? `最近记录：${recent.join(" → ")}` : "还没有喜欢程度记录";
+}
+
+function foodCardMarkup(food) {
+  const last = food.lastEntry;
+  const smoothCount = food.entries.filter((entry) => entry.isSmooth === true).length;
+  const statuses = [
+    food.isNew && "新食材",
+    food.observeIndividually && "单独观察",
+    food.needsObservation && "需观察",
+    food.isStable && "已稳定"
+  ].filter(Boolean);
+  return `<button class="food-evidence-card" type="button" data-testid="food-card" data-food-id="${escapeHtml(food.id)}" aria-label="查看${escapeHtml(food.name)}的记录">
+    <span class="food-card-heading"><strong>${escapeHtml(food.name)}</strong><span>${escapeHtml(statuses.join(" · ") || "未设置状态")}</span></span>
+    <span class="food-card-metrics"><b>已尝试 ${food.count} 次</b><span>进食顺利 ${smoothCount} 次</span></span>
+    <span>最近：${last ? `${escapeHtml(last.date)} · ${escapeHtml(last.form || "未记录形态")} · ${escapeHtml(last.method || "未记录方式")}` : "暂无餐食记录"}</span>
+    <small>${escapeHtml(preferenceEvidence(food))}</small>
+  </button>`;
+}
+
+export async function renderFoodLibrary() {
+  if (!db) return;
+  foodSummaries = (await listFoodSummaries(db)).filter((food) => food.accountId === activeAccountId);
+  const query = normalizeFoodName(document.querySelector('[data-testid="food-search"]')?.value);
+  const visible = foodSummaries.filter((food) => (
+    (!query || normalizeFoodName(food.name).includes(query))
+    && [...activeFoodFilters].every((flag) => Boolean(food[flag]))
+  ));
+  const grid = document.querySelector("#foodLibraryGrid");
+  const empty = document.querySelector("#foodsEmpty");
+  const hasAny = foodSummaries.length > 0;
+  empty.hidden = hasAny;
+  grid.hidden = !hasAny;
+  grid.innerHTML = visible.length
+    ? visible.map(foodCardMarkup).join("")
+    : '<p class="inline-notice">没有同时符合这些筛选条件的食材。</p>';
+}
+
+export function openFoodDetail(foodId, opener) {
+  const food = foodSummaries.find((candidate) => candidate.id === foodId);
+  if (!food) return;
+  selectedFoodId = food.id;
+  document.querySelector("#food-detail-title").textContent = food.name;
+  const linkedDates = [...new Set(food.entries.map((entry) => entry.date).filter(Boolean))];
+  document.querySelector("#foodDetailEvidence").innerHTML = `
+    <dl class="food-detail-evidence">
+      <div><dt>尝试记录</dt><dd>${food.count} 次</dd></div>
+      <div><dt>最近形态与方式</dt><dd>${escapeHtml(food.lastEntry?.form || "未记录")} · ${escapeHtml(food.lastEntry?.method || "未记录")}</dd></div>
+      <div><dt>喜欢程度</dt><dd>${escapeHtml(preferenceEvidence(food))}</dd></div>
+      <div><dt>关联餐食日期</dt><dd>${escapeHtml(linkedDates.join("、") || "暂无")}</dd></div>
+    </dl>`;
+  const form = document.querySelector("#foodFlagsForm");
+  ["isNew", "observeIndividually", "needsObservation", "isStable"].forEach((flag) => {
+    form.elements[flag].checked = Boolean(food[flag]);
+  });
+  openDialog(document.querySelector("#foodDetailDrawer"), opener);
+}
+
+async function saveFoodFlags(event) {
+  event.preventDefault();
+  if (!selectedFoodId) return;
+  const form = event.currentTarget;
+  const flags = Object.fromEntries(["isNew", "observeIndividually", "needsObservation", "isStable"].map((flag) => [flag, form.elements[flag].checked]));
+  await setFoodFlags(db, selectedFoodId, flags);
+  closeDialog(document.querySelector("#foodDetailDrawer"));
+  await Promise.all([renderFoodLibrary(), renderTodayPage(), renderSyncStatus()]);
+  showToast("食材状态已保存");
+}
+
+function safeSyncNotice(state) {
+  if (state?.reason === "pending_operations" || state?.reason === "session_account_mismatch") return "先同步或导出本机记录，再切换账号。";
+  if (state?.reason === "local_data_conflict") return "本机记录与该账号已有数据无法自动合并，请先导出本机记录。";
+  if (state?.status === "failed") return "同步暂时未完成，请稍后重试。";
+  return "";
+}
+
+export async function renderSettings(state = syncService?.getState()) {
+  if (!db || !syncService) return;
+  const configured = syncService.isConfigured();
+  const accountId = state?.accountId;
+  const pending = await listPendingOperations(db, accountId ?? "local");
+  document.querySelector("#accountIdentity").textContent = state?.email || (accountId && accountId !== "local" ? "已登录" : "未登录");
+  document.querySelector("#syncDescription").textContent = configured
+    ? "登录后自动同步；离线记录会在网络恢复后继续上传。"
+    : "仅保存在这台设备。当前没有配置云端同步。";
+  const authButton = document.querySelector('[data-testid="auth-open"]');
+  authButton.hidden = !configured || Boolean(accountId && accountId !== "local");
+  const syncButton = document.querySelector('[data-testid="sync-now"]');
+  syncButton.disabled = !configured || !accountId || accountId === "local";
+  syncButton.textContent = pending.length ? `立即同步（${pending.length}）` : "立即同步";
+  const signOutButton = document.querySelector('[data-testid="sign-out"]');
+  signOutButton.hidden = !accountId || accountId === "local";
+  const notice = document.querySelector("#accountNotice");
+  notice.textContent = safeSyncNotice(state);
+  notice.hidden = !notice.textContent;
+  document.querySelector('[data-confirm-data-action="cloud"]').disabled = !configured || !accountId || accountId === "local";
+}
+
+export function openAuthDialog(opener) {
+  if (!syncService?.isConfigured()) return;
+  const form = document.querySelector("#authForm");
+  form.reset();
+  document.querySelector("#authError").hidden = true;
+  openDialog(document.querySelector("#authDialog"), opener);
+  form.elements.email.focus();
+}
+
+async function submitAuth(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const email = form.elements.email.value.trim();
+  const error = document.querySelector("#authError");
+  if (!form.elements.email.checkValidity() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+    error.textContent = "请输入有效的邮箱地址";
+    error.hidden = false;
+    form.elements.email.focus();
+    return;
+  }
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    await syncService.signInWithEmail(email);
+    closeDialog(document.querySelector("#authDialog"));
+    showToast("已发送登录链接，请在邮箱中继续");
+  } catch {
+    error.textContent = "登录链接暂时无法发送，请稍后重试";
+    error.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+function downloadExport(data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `辅食观察记录-${localDate()}.json`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+async function exportActiveData() {
+  const data = await exportAccountData(db, activeAccountId);
+  downloadExport(data);
+  showToast("已导出当前账号的本机记录");
+}
+
+function openDataAction(action, opener) {
+  pendingDataAction = action;
+  const isCloud = action === "cloud";
+  document.querySelector("#data-action-title").textContent = isCloud ? "删除云端数据？" : "清除本机数据？";
+  document.querySelector("#dataActionDescription").textContent = isCloud
+    ? "只删除当前账号的云端记录。本机副本会保留，除非你随后单独清除。"
+    : "只清除当前账号在这台设备上的记录和待同步队列，不会删除云端数据。建议先导出。";
+  document.querySelector("#dataActionPrompt").textContent = `请输入“${isCloud ? "删除云端记录" : "清除本机记录"}”`;
+  document.querySelector("#dataActionForm").reset();
+  document.querySelector("#dataActionError").hidden = true;
+  openDialog(document.querySelector("#dataActionDialog"), opener);
+}
+
+async function submitDataAction(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const phrase = pendingDataAction === "cloud" ? "删除云端记录" : "清除本机记录";
+  const error = document.querySelector("#dataActionError");
+  if (form.elements.confirmation.value.trim() !== phrase) {
+    error.textContent = `请输入“${phrase}”后继续`;
+    error.hidden = false;
+    return;
+  }
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    if (pendingDataAction === "cloud") {
+      const result = await syncService.deleteCloudData();
+      if (result?.status === "failed" || result?.status === "pending") throw new Error("Cloud deletion was not accepted");
+      showToast("云端记录已删除；本机副本仍保留");
+    } else {
+      await clearAccountLocalData(db, activeAccountId);
+      await Promise.all([renderTodayPage(), renderHistoryPage(), renderFoodLibrary(), renderSyncStatus()]);
+      showToast("当前账号的本机记录已清除");
+    }
+    closeDialog(document.querySelector("#dataActionDialog"));
+  } catch {
+    error.textContent = "操作暂时无法完成，请稍后重试";
+    error.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+function conflictVersionMarkup(label, bundle) {
+  const meal = bundle?.meal ?? {};
+  const foods = (bundle?.entries ?? []).map((entry) => entry.foodName).filter(Boolean).join("、") || "未记录食材";
+  const timestamp = meal.updatedAt ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeStyle: "short" }).format(new Date(meal.updatedAt)) : "未记录修改时间";
+  return `<section><h3>${label}</h3><p><strong>${escapeHtml(meal.title || "未命名餐食")}</strong></p><p>${escapeHtml(meal.date || "")} ${escapeHtml(meal.mealTime || "")}</p><p>${escapeHtml(foods)}</p><p>修改于 ${escapeHtml(timestamp)}</p></section>`;
+}
+
+export function renderConflictDialog(conflict, opener) {
+  if (!conflict) return;
+  selectedConflictId = conflict.id || conflict.sourceMealId;
+  document.querySelector("#conflictVersions").innerHTML = `${conflictVersionMarkup("本机版本", conflict.local)}${conflictVersionMarkup("云端版本", conflict.remote)}`;
+  openDialog(document.querySelector("#conflictDialog"), opener);
+}
+
+async function resolveConflict(choice) {
+  if (!selectedConflictId) return;
+  document.querySelectorAll("[data-conflict-choice]").forEach((button) => { button.disabled = true; });
+  try {
+    await syncService.resolveMealConflict(selectedConflictId, choice);
+    closeDialog(document.querySelector("#conflictDialog"));
+    selectedConflictId = null;
+    showToast("冲突版本已确认");
+  } catch {
+    showToast("冲突暂时无法处理，请稍后重试");
+  } finally {
+    document.querySelectorAll("[data-conflict-choice]").forEach((button) => { button.disabled = false; });
+  }
+}
+
+async function openPendingConflict(opener) {
+  const [conflict] = await syncService.listConflicts();
+  if (conflict) renderConflictDialog(conflict, opener);
 }
 
 function calendarMealStickerMarkup(meal, date) {
@@ -808,7 +1047,7 @@ async function renderSyncStatus(state = syncService?.getState()) {
   const accountId = state?.accountId ?? activeAccountId;
   const operations = await listPendingOperations(db, accountId);
   const pendingMeals = new Set(operations.filter((operation) => operation.entityType === "meal").map((operation) => operation.entityId)).size;
-  let label = pendingMeals > 0 ? `待同步 ${pendingMeals} 项` : "仅本机";
+  let label = pendingMeals > 0 ? `待同步 ${pendingMeals} 项` : "仅保存在这台设备";
   if (state?.status === "syncing") label = "同步中";
   if (state?.status === "synced") label = "已同步";
   if (state?.status === "failed") label = pendingMeals > 0 ? `同步失败 · 待同步 ${pendingMeals} 项` : "同步失败";
@@ -855,7 +1094,41 @@ document.addEventListener("click", (event) => {
   }
   const namedDialogOpener = event.target.closest("[data-open-dialog]");
   if (namedDialogOpener) {
+    if (namedDialogOpener.dataset.openDialog === "authDialog") {
+      openAuthDialog(namedDialogOpener);
+      return;
+    }
     openDialog(document.getElementById(namedDialogOpener.dataset.openDialog), namedDialogOpener);
+    return;
+  }
+  const foodCard = event.target.closest("[data-food-id]");
+  if (foodCard) {
+    openFoodDetail(foodCard.dataset.foodId, foodCard);
+    return;
+  }
+  const foodFilter = event.target.closest("[data-food-filter]");
+  if (foodFilter) {
+    const flag = foodFilter.dataset.foodFilter;
+    if (activeFoodFilters.has(flag)) activeFoodFilters.delete(flag);
+    else activeFoodFilters.add(flag);
+    foodFilter.setAttribute("aria-pressed", String(activeFoodFilters.has(flag)));
+    foodFilter.classList.toggle("is-selected", activeFoodFilters.has(flag));
+    renderFoodLibrary().catch(() => showToast("食材筛选暂时无法更新"));
+    return;
+  }
+  const dataAction = event.target.closest("[data-confirm-data-action]");
+  if (dataAction) {
+    openDataAction(dataAction.dataset.confirmDataAction, dataAction);
+    return;
+  }
+  const exportButton = event.target.closest("[data-export-data]");
+  if (exportButton) {
+    exportActiveData().catch(() => showToast("导出暂时无法完成"));
+    return;
+  }
+  const conflictChoice = event.target.closest("[data-conflict-choice]");
+  if (conflictChoice) {
+    resolveConflict(conflictChoice.dataset.conflictChoice).catch(() => {});
     return;
   }
   const closeButton = event.target.closest("[data-close-dialog]");
@@ -975,7 +1248,10 @@ mealDrawer.addEventListener("change", (event) => {
       return;
     }
     mealDraft.entries[index][field.dataset.entryField] = field.type === "checkbox" ? field.checked : field.value;
-    if (field.type === "checkbox") renderMealEntries();
+    if (field.type === "checkbox") {
+      syncStaticDraftFields();
+      renderMealEntries();
+    }
   }
 });
 
@@ -988,6 +1264,7 @@ mealDrawer.addEventListener("click", (event) => {
   }
   const remove = event.target.closest("[data-remove-entry]");
   if (remove) {
+    syncStaticDraftFields();
     mealDraft.entries.splice(Number(remove.dataset.removeEntry), 1);
     mealDraft.entries = mealDraft.entries.map(entryFromNewDraft);
     updateAutomaticTitle();
@@ -1037,6 +1314,7 @@ mealDrawer.addEventListener("click", (event) => {
   }
   const showObservation = event.target.closest("[data-show-observation]");
   if (showObservation) {
+    syncStaticDraftFields();
     mealDraft.entries[Number(showObservation.dataset.showObservation)].advancedOpen = true;
     renderMealEntries();
   }
@@ -1050,6 +1328,21 @@ document.querySelector("#milkSection").addEventListener("toggle", (event) => {
 });
 
 mealForm.addEventListener("submit", saveMealFromDrawer);
+document.querySelector("#foodFlagsForm").addEventListener("submit", saveFoodFlags);
+document.querySelector("#authForm").addEventListener("submit", submitAuth);
+document.querySelector("#dataActionForm").addEventListener("submit", submitDataAction);
+document.querySelector('[data-testid="food-search"]').addEventListener("input", () => {
+  renderFoodLibrary().catch(() => {});
+});
+document.querySelector('[data-testid="sync-now"]').addEventListener("click", (event) => {
+  syncService.syncNow().then((state) => {
+    if (state?.status === "conflict") return openPendingConflict(event.currentTarget);
+    return renderSettings(state);
+  }).catch(() => showToast("同步暂时无法完成"));
+});
+document.querySelector('[data-testid="sign-out"]').addEventListener("click", () => {
+  syncService.signOut().then((state) => renderSettings(state)).catch(() => showToast("退出登录暂时无法完成"));
+});
 
 async function initializeApp() {
   setCurrentDate();
@@ -1057,15 +1350,17 @@ async function initializeApp() {
   db = await openObservationDb();
   syncService = createSyncService({
     db,
+    client: globalThis.FEEDING_SYNC_CLIENT ?? null,
     onStateChange: (state) => {
       activeAccountId = state.accountId ?? "local";
-      renderSyncStatus(state).catch(() => {});
+      Promise.all([renderSyncStatus(state), renderSettings(state)]).catch(() => {});
+      if (state.status === "conflict") openPendingConflict(document.querySelector('[data-testid="sync-now"]')).catch(() => {});
     },
-    onDataChange: () => Promise.all([renderTodayPage(), renderHistoryPage()]).catch(() => {})
+    onDataChange: () => Promise.all([renderTodayPage(), renderHistoryPage(), renderFoodLibrary(), renderSettings()]).catch(() => {})
   });
   await renderTodayPage();
   await syncService.initialize();
-  await renderSyncStatus();
+  await Promise.all([renderSyncStatus(), renderSettings()]);
   document.body.dataset.appReady = "true";
 }
 
@@ -1084,5 +1379,9 @@ window.observationApp = Object.freeze({
   renderHistoryPage,
   renderMonthGrid,
   renderWeekTimeline,
-  openDayDetail
+  openDayDetail,
+  renderFoodLibrary,
+  renderSettings,
+  openAuthDialog,
+  renderConflictDialog
 });

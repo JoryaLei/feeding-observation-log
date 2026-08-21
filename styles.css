@@ -1082,6 +1082,109 @@ button.status-pill {
   border-bottom: 2px solid var(--ink);
 }
 
+.food-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.food-evidence-card {
+  display: grid;
+  min-height: 190px;
+  align-content: start;
+  gap: 12px;
+  padding: 18px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 3px 3px 0 var(--ink);
+  color: var(--ink);
+  text-align: left;
+}
+
+.food-evidence-card:hover {
+  transform: translateY(-1px);
+}
+
+.food-card-heading,
+.food-card-metrics {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.food-card-heading strong {
+  font-size: 20px;
+}
+
+.food-card-heading span,
+.food-evidence-card small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.food-card-metrics b {
+  font-size: 14px;
+}
+
+.food-card-metrics span {
+  font-size: 13px;
+}
+
+.food-detail-evidence {
+  display: grid;
+  gap: 0;
+  margin: 0 0 24px;
+  border-top: 2px solid var(--ink);
+}
+
+.food-detail-evidence div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.food-detail-evidence dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.food-detail-evidence dd {
+  margin: 0;
+}
+
+.flag-fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px;
+  border: 2px solid var(--ink);
+}
+
+.flag-fieldset legend {
+  padding: 0 6px;
+  font-weight: 850;
+}
+
+.flag-fieldset label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 9px;
+}
+
+.inline-notice {
+  padding: 12px 14px;
+  border-left: 4px solid var(--mustard);
+  background: var(--sunny);
+  font-weight: 750;
+}
+
 .search-field,
 .meal-form label,
 .dialog-form label,
@@ -1481,6 +1584,10 @@ dialog::backdrop {
   font-size: 12px;
 }
 
+.conflict-versions strong {
+  font-size: 15px;
+}
+
 .status-toast {
   position: fixed;
   z-index: 80;
@@ -1706,6 +1813,19 @@ dialog::backdrop {
   .food-tools {
     grid-template-columns: 1fr;
     gap: 16px;
+  }
+
+  .food-library-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .food-card-heading,
+  .food-card-metrics {
+    display: grid;
+  }
+
+  .flag-fieldset {
+    grid-template-columns: 1fr;
   }
 
   .empty-panel {

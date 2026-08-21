@@ -582,6 +582,51 @@ export async function hasPendingOperationsForOtherAccount(db, accountId) {
   return operations.some((operation) => operation.accountId !== accountId);
 }
 
+export async function exportAccountData(db, accountId) {
+  if (!accountId) throw new Error("An accountId is required for export");
+  const storeNames = ["meals", "foodEntries", "milkFeeds", "foods"];
+  const transaction = db.transaction(storeNames, "readonly");
+  const records = await Promise.all(storeNames.map((storeName) => readAll(transaction.objectStore(storeName))));
+  await transactionResult(transaction);
+  const [meals, entries, milkFeeds, foods] = records.map((collection) => (
+    collection.filter((record) => record.accountId === accountId)
+  ));
+  return {
+    format: "feeding-observation-export-v1",
+    exportedAt: now(),
+    accountId,
+    meals,
+    entries,
+    milkFeeds,
+    foods
+  };
+}
+
+export async function clearAccountLocalData(db, accountId) {
+  if (!accountId) throw new Error("An accountId is required for local clearing");
+  const storeNames = ["meals", "foodEntries", "milkFeeds", "foods", "syncOperations", "conflicts"];
+  const transaction = db.transaction(storeNames, "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    let deleted = 0;
+    for (const storeName of storeNames) {
+      const store = transaction.objectStore(storeName);
+      const records = await readAll(store);
+      for (const record of records) {
+        if (record.accountId !== accountId) continue;
+        store.delete(record.id);
+        deleted += 1;
+      }
+    }
+    await completion;
+    return deleted;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
 export async function clearObservationDbForTest() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase(DATABASE_NAME);

@@ -508,3 +508,63 @@ test("edits a meal in place while preserving meal and entry ids", async ({ page 
   expect(after.entries[0].id).toBe(before.entries[0].id);
   expect(after.entries[0]).toMatchObject({ amount: "3 小勺", preference: "很喜欢" });
 });
+
+test("food library renders evidence, combines flags, and persists user status", async ({ page }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+  await page.getByTestId("add-meal-primary").click();
+  drawer = page.locator("#mealDrawer");
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "3 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "很喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+
+  await page.locator('[data-page-target="foods"]:visible').first().click();
+  const card = page.getByTestId("food-card").filter({ hasText: "南瓜" });
+  await expect(card).toContainText("已尝试 2 次");
+  await expect(card).toContainText("碎末/颗粒");
+  await expect(card).toContainText("手抓吃");
+  await expect(card).toContainText("喜欢");
+  await card.click();
+  const detail = page.locator("#foodDetailDrawer");
+  await detail.getByLabel("需观察").check();
+  await detail.getByLabel("已稳定").check();
+  await detail.getByRole("button", { name: "保存状态" }).click();
+  await page.getByRole("button", { name: "需观察", exact: true }).click();
+  await page.getByRole("button", { name: "已稳定", exact: true }).click();
+  await expect(card).toBeVisible();
+  await page.reload();
+  await page.locator('[data-page-target="foods"]:visible').first().click();
+  await page.getByTestId("food-card").filter({ hasText: "南瓜" }).click();
+  await expect(page.locator("#foodDetailDrawer").getByLabel("需观察")).toBeChecked();
+  await expect(page.locator("#foodDetailDrawer").getByLabel("已稳定")).toBeChecked();
+});
+
+test("settings explain local-only storage and conflict choices preserve focus", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('[data-page-target="settings"]:visible').first().click();
+  await expect(page.locator("#page-settings")).toContainText("仅保存在这台设备");
+  await expect(page.getByTestId("auth-open")).toBeHidden();
+  const clearTrigger = page.getByRole("button", { name: "清除本机数据" });
+  await clearTrigger.click();
+  await expect(page.locator("#dataActionDialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(clearTrigger).toBeFocused();
+
+  await page.evaluate(() => window.observationApp.renderConflictDialog({
+    id: "conflict-browser",
+    local: { meal: { title: "本机南瓜", date: "2026-08-18", mealTime: "09:10", updatedAt: "2026-08-18T09:20:00" }, entries: [] },
+    remote: { meal: { title: "云端南瓜", date: "2026-08-18", mealTime: "09:15", updatedAt: "2026-08-18T09:25:00" }, entries: [] }
+  }, document.querySelector('[data-testid="sync-now"]')));
+  const conflict = page.locator("#conflictDialog");
+  await expect(conflict).toContainText("2026年8月18日 09:20");
+  await expect(conflict).toContainText("2026年8月18日 09:25");
+  await expect(conflict.getByRole("button", { name: "保留本机版本" })).toBeVisible();
+  await expect(conflict.getByRole("button", { name: "保留云端版本" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("sync-now")).toBeFocused();
+});

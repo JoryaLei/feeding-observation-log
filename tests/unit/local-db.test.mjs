@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import {
+  clearAccountLocalData,
   clearObservationDbForTest,
+  exportAccountData,
   getMealBundle,
   hasPendingOperationsForOtherAccount,
   listFoodSummaries,
@@ -177,6 +179,33 @@ test("pending operations belonging to a different account are detected", async (
   await saveMealBundle(db, mealBundle());
   assert.equal(await hasPendingOperationsForOtherAccount(db, "account-1"), true);
   assert.equal(await hasPendingOperationsForOtherAccount(db, "local"), false);
+  db.close();
+});
+
+test("account export and local clearing never cross account boundaries", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+  await saveMealBundle(db, {
+    ...mealBundle("其他账号"),
+    meal: { ...mealBundle("其他账号").meal, id: "meal-2", accountId: "account-2" },
+    entries: [{ ...mealBundle("其他账号").entries[0], id: "entry-2", mealId: "meal-2", foodId: "food-2", accountId: "account-2", foodName: "西兰花" }],
+    milkFeed: null
+  });
+
+  const exported = await exportAccountData(db, "local");
+  assert.equal(exported.accountId, "local");
+  assert.deepEqual(exported.meals.map((meal) => meal.id), ["meal-1"]);
+  assert.deepEqual(exported.entries.map((entry) => entry.id), ["entry-1"]);
+  assert.deepEqual(exported.foods.map((food) => food.id), ["food-1"]);
+  assert.equal("syncOperations" in exported, false);
+
+  await clearAccountLocalData(db, "local");
+  const remainingMeals = await listMealsByDateRange(db, "2026-08-18", "2026-08-18");
+  assert.deepEqual(remainingMeals.map(({ id, accountId }) => ({ id, accountId })), [
+    { id: "meal-2", accountId: "account-2" }
+  ]);
+  assert.equal((await listPendingOperations(db, "local")).length, 0);
+  assert.ok((await listPendingOperations(db, "account-2")).length > 0);
   db.close();
 });
 

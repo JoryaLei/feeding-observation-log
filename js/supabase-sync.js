@@ -40,6 +40,7 @@ export function createSyncService({
 
   let supabase = client;
   let activeAccountId = accountId;
+  let activeEmail = null;
   let status = configured(runtimeConfig) || client ? "pending" : "local_only";
   let detail = null;
   let retryAttempt = 0;
@@ -50,8 +51,9 @@ export function createSyncService({
   function emit(nextStatus, nextDetail = null) {
     status = nextStatus;
     detail = nextDetail;
-    onStateChange({ status, accountId: activeAccountId, ...detail });
-    return { status, accountId: activeAccountId, ...detail };
+    const state = { status, accountId: activeAccountId, ...(activeEmail ? { email: activeEmail } : {}), ...detail };
+    onStateChange(state);
+    return state;
   }
 
   function clearRetry() {
@@ -124,9 +126,11 @@ export function createSyncService({
     if (!activeClient) return { status, accountId: activeAccountId };
     const { data, error } = await activeClient.auth.getSession();
     if (error) return scheduleRetry(error);
+    activeEmail = data?.session?.user?.email ?? null;
     const accountResult = await applyAccount(data?.session?.user?.id ?? null);
     authSubscription?.unsubscribe?.();
     const registration = activeClient.auth.onAuthStateChange((_event, session) => {
+      activeEmail = session?.user?.email ?? null;
       applyAccount(session?.user?.id ?? null)
         .then((result) => result?.allowed && !result.unchanged ? syncNow() : result)
         .catch((error) => emit("failed", { error: toErrorMessage(error), canRetry: true }));
@@ -162,6 +166,7 @@ export function createSyncService({
     const { data: sessionData, error: sessionError } = await activeClient.auth.getSession();
     if (sessionError) return scheduleRetry(sessionError);
     const sessionAccountId = sessionData?.session?.user?.id ?? null;
+    activeEmail = sessionData?.session?.user?.email ?? activeEmail;
     if (!activeAccountId) {
       await applyAccount(sessionAccountId);
       if (!activeAccountId) return { status, accountId: activeAccountId };
@@ -236,6 +241,18 @@ export function createSyncService({
     return data;
   }
 
+  async function signOut() {
+    const activeClient = await ensureClient();
+    if (!activeClient) return emit("local_only");
+    const pendingOperations = activeAccountId ? await listPendingOperations(db, activeAccountId) : [];
+    if (pendingOperations.length > 0) return emit("pending", { reason: "pending_operations", canRetry: true });
+    const { error } = await activeClient.auth.signOut();
+    if (error) throw error;
+    activeEmail = null;
+    activeAccountId = null;
+    return emit("pending", { reason: "sign_in_required" });
+  }
+
   async function resolveMealConflict(id, choice) {
     if (!activeAccountId) return emit("pending", { reason: "sign_in_required" });
     await resolveStoredMealConflict(db, activeAccountId, id, choice);
@@ -243,7 +260,7 @@ export function createSyncService({
     return syncNow();
   }
 
-  async function deleteMyCloudData() {
+  async function deleteCloudData() {
     const activeClient = await ensureClient();
     if (!activeClient || !activeAccountId) return emit("pending", { reason: "sign_in_required" });
     const { data, error } = await activeClient.rpc("delete_my_cloud_data");
@@ -256,14 +273,17 @@ export function createSyncService({
     syncNow,
     retry: syncNow,
     signInWithEmail,
+    signOut,
     switchAccount: async (nextAccountId) => {
       const result = await applyAccount(nextAccountId);
       return result?.allowed && !result.unchanged ? syncNow() : result;
     },
     resolveMealConflict,
-    deleteMyCloudData,
+    deleteCloudData,
+    deleteMyCloudData: deleteCloudData,
     listConflicts: () => activeAccountId ? listMealConflicts(db, activeAccountId) : Promise.resolve([]),
-    getState: () => ({ status, accountId: activeAccountId, ...detail }),
+    isConfigured: () => configured(runtimeConfig) || Boolean(supabase),
+    getState: () => ({ status, accountId: activeAccountId, ...(activeEmail ? { email: activeEmail } : {}), ...detail }),
     dispose() {
       clearRetry();
       authSubscription?.unsubscribe?.();
