@@ -668,7 +668,7 @@ button.status-pill {
 
 .history-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
   align-items: start;
   gap: 24px;
 }
@@ -723,17 +723,17 @@ button.status-pill {
 }
 
 .calendar-days {
-  grid-auto-rows: 112px;
+  grid-auto-rows: 220px;
 }
 
 .calendar-cell {
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 112px;
+  min-height: 220px;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
   padding: 9px;
   overflow: hidden;
   border: 1.5px solid var(--line);
@@ -742,8 +742,20 @@ button.status-pill {
   text-align: left;
 }
 
-button.calendar-cell:hover {
+.calendar-cell:hover {
   border-color: var(--ink);
+}
+
+.calendar-date-button {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  align-self: stretch;
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
 }
 
 .calendar-cell--outside {
@@ -782,11 +794,30 @@ button.calendar-cell:hover {
   font-weight: 800;
 }
 
+.calendar-meals {
+  display: grid;
+  gap: 7px;
+}
+
+.calendar-more {
+  min-height: 30px;
+  margin-top: auto;
+  padding: 3px 5px;
+  border: 0;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 850;
+  text-align: left;
+}
+
 .meal-sticker--calendar {
+  width: 100%;
+  padding: 0;
   grid-template-columns: 35px minmax(0, 1fr);
   border-width: 1.5px;
   border-radius: 9px;
   box-shadow: 2px 2px 0 var(--ink);
+  text-align: left;
 }
 
 .meal-sticker--calendar .meal-time {
@@ -828,6 +859,55 @@ button.calendar-cell:hover {
   font-size: 11px;
 }
 
+.week-timeline {
+  display: grid;
+  gap: 12px;
+}
+
+.week-day-group {
+  display: grid;
+  grid-template-columns: minmax(130px, 180px) minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.week-day-group.is-selected {
+  border: 2px solid var(--ink);
+}
+
+.week-day-heading {
+  display: flex;
+  min-height: 48px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--sunny);
+  text-align: left;
+}
+
+.week-day-heading span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.week-meal-list {
+  display: grid;
+  gap: 9px;
+}
+
+.week-meal-list:empty::before {
+  content: "这天还没有餐食";
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .history-day-detail {
   position: sticky;
   top: 96px;
@@ -863,6 +943,128 @@ button.calendar-cell:hover {
   border-top: 2px solid var(--ink);
   border-left: 0;
   text-align: left;
+}
+
+.day-detail-list {
+  display: grid;
+  gap: 16px;
+}
+
+.day-detail-meal {
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.day-detail-meal > header {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  border-bottom: 2px solid var(--ink);
+  background: var(--actual);
+}
+
+.day-detail-meal > header time {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 850;
+}
+
+.day-detail-meal > header h3 {
+  margin: 0;
+  padding: 12px;
+}
+
+.detail-food-list {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+
+.detail-food-entry + .detail-food-entry {
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--line);
+}
+
+.detail-food-entry h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.detail-food-entry dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.detail-food-entry dl div {
+  min-width: 0;
+}
+
+.detail-food-entry dt {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.detail-food-entry dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.entry-observation,
+.meal-notes {
+  margin: 10px 0 0;
+  font-size: 11px;
+}
+
+.detail-milk {
+  display: grid;
+  grid-template-columns: minmax(78px, 1fr) auto;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 2px solid var(--ink);
+  background: var(--holiday);
+  font-size: 12px;
+}
+
+.detail-milk small {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 9px;
+  text-align: right;
+}
+
+.meal-notes {
+  padding: 0 14px;
+}
+
+.detail-meal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  padding: 12px 14px 14px;
+}
+
+.detail-meal-actions button {
+  min-height: 44px;
+}
+
+.text-danger-button {
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-weight: 850;
 }
 
 .detail-note {
@@ -1343,7 +1545,7 @@ dialog::backdrop {
   }
 
   .history-workspace {
-    grid-template-columns: minmax(0, 1fr) 270px;
+    grid-template-columns: minmax(0, 1fr) 300px;
   }
 }
 
@@ -1497,6 +1699,10 @@ dialog::backdrop {
     min-width: 780px;
   }
 
+  .week-day-group {
+    grid-template-columns: 1fr;
+  }
+
   .food-tools {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -1594,8 +1800,19 @@ dialog::backdrop {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .day-detail-dialog > .meal-sticker {
-    grid-template-columns: 58px minmax(0, 1fr) 112px;
+  .day-detail-dialog {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .day-detail-dialog [data-day-detail-content] {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .day-detail-dialog .day-detail-meal {
+    margin: 0 3px 18px 0;
   }
 
   .status-toast {

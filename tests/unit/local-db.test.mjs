@@ -10,7 +10,8 @@ import {
   listPendingOperations,
   openObservationDb,
   saveMealBundle,
-  setFoodFlags
+  setFoodFlags,
+  softDeleteMealBundle
 } from "../../js/local-db.js";
 
 async function freshDb() {
@@ -144,6 +145,30 @@ test("food summaries derive history and food flags create a food operation", asy
   assert.equal(summary.needsObservation, true);
   assert.equal(summary.isNew, false);
   assert.equal((await listPendingOperations(db, "local")).length, 2);
+  db.close();
+});
+
+test("soft deleting a meal hides its bundle, tombstones children, and recalculates food summaries", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, mealBundle());
+
+  await softDeleteMealBundle(db, "meal-1");
+
+  assert.deepEqual(await listMealsByDateRange(db, "2026-08-18", "2026-08-18"), []);
+  assert.equal(await getMealBundle(db, "meal-1"), null);
+  assert.deepEqual((await listFoodSummaries(db)).map((food) => [food.name, food.count]), [["南瓜", 0]]);
+
+  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds"], "readonly");
+  const read = (store) => new Promise((resolve, reject) => {
+    const request = transaction.objectStore(store).getAll();
+    request.addEventListener("success", () => resolve(request.result), { once: true });
+    request.addEventListener("error", () => reject(request.error), { once: true });
+  });
+  const [meals, entries, milkFeeds] = await Promise.all([read("meals"), read("foodEntries"), read("milkFeeds")]);
+  assert.ok(meals[0].deletedAt);
+  assert.ok(entries[0].deletedAt);
+  assert.ok(milkFeeds[0].deletedAt);
+  assert.deepEqual((await listPendingOperations(db, "local")).filter((operation) => operation.entityType === "meal"), []);
   db.close();
 });
 

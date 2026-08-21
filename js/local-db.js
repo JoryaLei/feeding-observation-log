@@ -203,6 +203,56 @@ export async function saveMealBundle(db, bundle, { enqueue = true } = {}) {
   }
 }
 
+export async function softDeleteMealBundle(db, mealId, { enqueue = true } = {}) {
+  const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "syncOperations"], "readwrite");
+  const completion = transactionResult(transaction);
+  try {
+    const meals = transaction.objectStore("meals");
+    const foodEntries = transaction.objectStore("foodEntries");
+    const milkFeeds = transaction.objectStore("milkFeeds");
+    const [meal, entries, milkFeedRecords] = await Promise.all([
+      requestResult(meals.get(mealId)),
+      readAll(foodEntries.index("mealId"), mealId),
+      readAll(milkFeeds.index("mealId"), mealId)
+    ]);
+    if (!meal || meal.deletedAt) {
+      await completion;
+      return false;
+    }
+
+    const deletedAt = now();
+    const deletedMeal = { ...meal, deletedAt, updatedAt: deletedAt };
+    const deletedEntries = entries.map((entry) => ({ ...entry, deletedAt, updatedAt: deletedAt }));
+    const deletedMilkFeeds = milkFeedRecords.map((milkFeed) => ({ ...milkFeed, deletedAt, updatedAt: deletedAt }));
+    meals.put(deletedMeal);
+    for (const entry of deletedEntries) foodEntries.put(entry);
+    for (const milkFeed of deletedMilkFeeds) milkFeeds.put(milkFeed);
+
+    if (enqueue) {
+      await replaceEntityOperation(transaction, {
+        id: createId(),
+        accountId: deletedMeal.accountId,
+        entityType: "meal",
+        entityId: deletedMeal.id,
+        kind: "delete",
+        payload: {
+          meal: deletedMeal,
+          entries: deletedEntries,
+          milkFeed: deletedMilkFeeds.find((milkFeed) => !milkFeed.deletedAt) ?? deletedMilkFeeds[0] ?? null
+        },
+        expectedVersion: meal.version ?? 0,
+        createdAt: operationTimestamp()
+      });
+    }
+    await completion;
+    return true;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* Transaction may already be complete. */ }
+    await completion.catch(() => {});
+    throw error;
+  }
+}
+
 export async function listMealsByDateRange(db, startDate, endDate) {
   const transaction = db.transaction("meals", "readonly");
   const meals = await readAll(transaction.objectStore("meals").index("date"), IDBKeyRange.bound(startDate, endDate));

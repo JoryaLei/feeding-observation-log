@@ -87,9 +87,17 @@ test("meal validation accepts omitted milk and rejects every partial milk record
 });
 
 test("calendar keeps two meals separately and counts the remainder", () => {
-  const day = groupMealsForCalendar([{ id: "a", date: "2026-08-18", mealTime: "09:00" }, { id: "b", date: "2026-08-18", mealTime: "12:00" }, { id: "c", date: "2026-08-18", mealTime: "18:00" }], "2026-08").get("2026-08-18");
+  const day = groupMealsForCalendar([
+    { meal: { id: "c", date: "2026-08-18", mealTime: "18:00" }, entries: [{ foodName: "小米粥" }], milkFeed: { offeredMl: 180, consumedMl: 160 } },
+    { meal: { id: "a", date: "2026-08-18", mealTime: "09:00" }, entries: [{ foodName: "南瓜" }], milkFeed: { offeredMl: 150, consumedMl: 120 } },
+    { meal: { id: "b", date: "2026-08-18", mealTime: "12:00" }, entries: [{ foodName: "西兰花" }], milkFeed: { offeredMl: 120, consumedMl: 90 } }
+  ], "2026-08").get("2026-08-18");
   assert.equal(day.visible.length, 2);
   assert.equal(day.remainingCount, 1);
+  assert.deepEqual(day.visible.map((meal) => [meal.id, meal.foodSummary, meal.milkFeed.consumedMl]), [
+    ["a", "南瓜", 120],
+    ["b", "西兰花", 90]
+  ]);
 });
 
 test("concurrent meal edit creates a clearly linked conflict copy", () => {

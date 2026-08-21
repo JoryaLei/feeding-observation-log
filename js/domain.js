@@ -135,10 +135,17 @@ export function summarizeFood(food, entries) {
 
 export function groupMealsForCalendar(meals, monthCursor) {
   const grouped = new Map();
-  for (const meal of meals ?? []) {
+  for (const value of meals ?? []) {
+    const meal = value?.meal ?? value;
     if (!String(meal.date ?? "").startsWith(monthCursor)) continue;
     const day = grouped.get(meal.date) ?? { visible: [], remainingCount: 0 };
-    day.visible.push(meal);
+    const entries = value?.entries ?? meal.entries ?? [];
+    day.visible.push({
+      ...meal,
+      entries,
+      milkFeed: value?.milkFeed ?? meal.milkFeed ?? null,
+      foodSummary: entries.map((entry) => String(entry.foodName ?? "").trim()).filter(Boolean).join("、") || meal.title || "未命名餐食"
+    });
     grouped.set(meal.date, day);
   }
 

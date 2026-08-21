@@ -43,6 +43,54 @@ async function readStoredMeal(page) {
   });
 }
 
+async function seedHistoryMeals(page) {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+  await page.evaluate(async () => {
+    const request = indexedDB.open("feeding-observation-v1");
+    const db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = db.transaction(["meals", "foodEntries", "milkFeeds", "foods"], "readwrite");
+    const meals = [
+      { id: "history-meal-1", date: "2026-08-18", mealTime: "09:10", title: "南瓜早餐", foodName: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢", isSmooth: true, observeIndividually: true, notes: "接受良好", feedTime: "10:00", offeredMl: 150, consumedMl: 120 },
+      { id: "history-meal-2", date: "2026-08-18", mealTime: "12:20", title: "西兰花午餐", foodName: "西兰花", amount: "3 小朵", form: "碎末/颗粒", method: "手抓吃", preference: "一般", isSmooth: false, observeIndividually: false, notes: "有些犹豫", feedTime: "13:00", offeredMl: 120, consumedMl: 90 },
+      { id: "history-meal-3", date: "2026-08-18", mealTime: "18:10", title: "小米粥晚餐", foodName: "小米粥", amount: "半碗", form: "糊状", method: "宝宝自己勺吃", preference: "很喜欢", isSmooth: true, observeIndividually: false, notes: "主动张嘴", feedTime: "19:00", offeredMl: 180, consumedMl: 160 }
+    ];
+    for (const [index, meal] of meals.entries()) {
+      const foodId = `history-food-${index + 1}`;
+      transaction.objectStore("meals").put({
+        id: meal.id, accountId: "local", date: meal.date, mealTime: meal.mealTime,
+        title: meal.title, notes: "", version: 1, createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z"
+      });
+      transaction.objectStore("foodEntries").put({
+        id: `history-entry-${index + 1}`, accountId: "local", mealId: meal.id, foodId,
+        foodName: meal.foodName, amount: meal.amount, form: meal.form, method: meal.method,
+        preference: meal.preference, isSmooth: meal.isSmooth, observeIndividually: meal.observeIndividually,
+        notes: meal.notes, sortOrder: 0
+      });
+      transaction.objectStore("milkFeeds").put({
+        id: `history-milk-${index + 1}`, accountId: "local", mealId: meal.id,
+        feedTime: meal.feedTime, offeredMl: meal.offeredMl, consumedMl: meal.consumedMl
+      });
+      transaction.objectStore("foods").put({
+        id: foodId, accountId: "local", name: meal.foodName, normalizedName: meal.foodName,
+        isNew: false, observeIndividually: false, needsObservation: false, isStable: false,
+        version: 1, createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z"
+      });
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+}
+
 test("runtime sync configuration loads before the application shell", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => page.evaluate(() => typeof window.FEEDING_RUNTIME_CONFIG)).toBe("object");
@@ -114,6 +162,74 @@ test("empty history does not fabricate meal records", async ({ page }) => {
   await expect(page.locator('[data-testid="history-calendar"] .meal-sticker')).toHaveCount(0);
   await expect(page.getByText("南瓜泥", { exact: true })).toHaveCount(0);
   await expect(page.getByText("1 餐", { exact: true })).toHaveCount(0);
+});
+
+test("month and week history preserve separate meals and their own milk values", async ({ page }, testInfo) => {
+  await seedHistoryMeals(page);
+  await page.locator('[data-page-target="history"]:visible').first().click();
+
+  const dateCell = page.getByTestId("history-date-2026-08-18");
+  await expect(dateCell.getByTestId("calendar-meal-sticker")).toHaveCount(2);
+  await expect(dateCell).toContainText("还有 1 餐");
+  await expect(dateCell.getByRole("button", { name: "8月18日 09:10 南瓜，奶提供150毫升，摄入120毫升", exact: true })).toBeVisible();
+  await expect(dateCell.getByRole("button", { name: "8月18日 12:20 西兰花，奶提供120毫升，摄入90毫升", exact: true })).toBeVisible();
+
+  await dateCell.getByRole("button", { name: "查看8月18日详情" }).click();
+  const detail = testInfo.project.name === "mobile" ? page.locator("#dayDetailDialog") : page.locator("#historyDayDetail");
+  await expect(detail).toBeVisible();
+  await expect(detail.getByTestId("day-detail-meal")).toHaveCount(3);
+  await expect(detail).toContainText("南瓜");
+  await expect(detail).toContainText("2 小勺");
+  await expect(detail).toContainText("泥状");
+  await expect(detail).toContainText("成人勺喂");
+  await expect(detail).toContainText("喜欢");
+  await expect(detail).toContainText("单独观察");
+  await expect(detail).toContainText("接受良好");
+  await expect(detail).toContainText("奶 10:00");
+  await expect(detail).toContainText("奶 13:00");
+  await expect(detail).toContainText("奶 19:00");
+
+  if (testInfo.project.name === "mobile") {
+    await detail.getByRole("button", { name: "关闭单日详情" }).click();
+  }
+  await page.getByTestId("history-week-view").click();
+  await expect(page.getByTestId("history-week-timeline")).toBeVisible();
+  await expect(page.getByTestId("history-week-timeline").getByTestId("calendar-meal-sticker")).toHaveCount(3);
+  await expect(page.getByTestId("history-week-timeline")).toContainText("150 / 120 ml");
+  await expect(page.getByTestId("history-week-timeline")).toContainText("120 / 90 ml");
+  await expect(page.getByTestId("history-week-timeline")).toContainText("180 / 160 ml");
+});
+
+test("day detail edits in place and only soft deletes after explicit confirmation", async ({ page }, testInfo) => {
+  await seedHistoryMeals(page);
+  await page.locator('[data-page-target="history"]:visible').first().click();
+  await page.getByTestId("history-date-2026-08-18").getByRole("button", { name: "查看8月18日详情" }).click();
+  const detail = testInfo.project.name === "mobile" ? page.locator("#dayDetailDialog") : page.locator("#historyDayDetail");
+
+  await detail.getByRole("button", { name: "编辑南瓜早餐" }).click();
+  const drawer = page.locator("#mealDrawer");
+  await drawer.getByLabel("进食量").fill("3 小勺");
+  await drawer.getByTestId("save-meal").click();
+  const afterEdit = await readStoredMeal(page);
+  expect(afterEdit.meals.find((meal) => meal.id === "history-meal-1").id).toBe("history-meal-1");
+  expect(afterEdit.entries.find((entry) => entry.mealId === "history-meal-1")).toMatchObject({ id: "history-entry-1", amount: "3 小勺" });
+  await expect(detail).toContainText("3 小勺");
+
+  await detail.getByRole("button", { name: "删除西兰花午餐" }).click();
+  const confirmation = page.locator("#deleteMealDialog");
+  await expect(confirmation).toContainText("西兰花午餐");
+  await expect(confirmation).toContainText("2026年8月18日");
+  await confirmation.getByRole("button", { name: "取消" }).click();
+  expect((await readStoredMeal(page)).meals.find((meal) => meal.id === "history-meal-2").deletedAt).toBeUndefined();
+
+  await detail.getByRole("button", { name: "删除西兰花午餐" }).click();
+  await confirmation.getByRole("button", { name: "删除这餐" }).click();
+  await expect(confirmation).toBeHidden();
+  await expect(detail.getByTestId("day-detail-meal")).toHaveCount(2);
+  const afterDelete = await readStoredMeal(page);
+  expect(afterDelete.meals.find((meal) => meal.id === "history-meal-2").deletedAt).toBeTruthy();
+  expect(afterDelete.entries.find((entry) => entry.mealId === "history-meal-2").deletedAt).toBeTruthy();
+  expect(afterDelete.milkFeeds.find((milk) => milk.mealId === "history-meal-2").deletedAt).toBeTruthy();
 });
 
 test("meal drawer returns focus after Escape and cancel", async ({ page }) => {

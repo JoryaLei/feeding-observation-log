@@ -4,6 +4,7 @@ import {
   PREFERENCE_LEVELS,
   createMealDraft,
   defaultMealTitle,
+  groupMealsForCalendar,
   normalizeFoodName,
   selectFoodForEntry,
   validateMealDraft
@@ -14,7 +15,8 @@ import {
   listMealsByDateRange,
   listPendingOperations,
   openObservationDb,
-  saveMealBundle
+  saveMealBundle,
+  softDeleteMealBundle
 } from "./js/local-db.js";
 import { createSyncService } from "./js/supabase-sync.js";
 
@@ -39,6 +41,11 @@ let mealDraft = null;
 let recentFoods = [];
 let recentByFood = new Map();
 let draftErrors = {};
+let historyView = "month";
+let historyCursor = new Date();
+let historyBundles = [];
+let selectedHistoryDate = null;
+let pendingDeleteMealId = null;
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -65,6 +72,44 @@ function localTime(now = new Date()) {
   return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 }
 
+function parseLocalDate(value) {
+  const [year, month, day] = String(value).split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function monthKey(date) {
+  return localDate(new Date(date.getFullYear(), date.getMonth(), 1)).slice(0, 7);
+}
+
+function monthBounds(date) {
+  return {
+    start: localDate(new Date(date.getFullYear(), date.getMonth(), 1)),
+    end: localDate(new Date(date.getFullYear(), date.getMonth() + 1, 0))
+  };
+}
+
+function weekBounds(date) {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  return { start: localDate(start), end: localDate(end) };
+}
+
+function displayDate(value, { weekday = false } = {}) {
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    ...(weekday ? { weekday: "short" } : {})
+  }).format(parseLocalDate(value));
+}
+
+function shortDate(value) {
+  const date = parseLocalDate(value);
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
 function setActivePage(pageId, { moveFocus = false } = {}) {
   const nextPage = PAGE_NAMES[pageId] ? pageId : "today";
   pagePanels.forEach((panel) => {
@@ -88,6 +133,7 @@ function setActivePage(pageId, { moveFocus = false } = {}) {
     heading?.focus({ preventScroll: true });
   }
   if (nextPage === "today" && db) renderTodayPage().catch(() => {});
+  if (nextPage === "history" && db) renderHistoryPage().catch(() => {});
 }
 
 function setCurrentDate() {
@@ -127,7 +173,13 @@ function returnDialogFocus(dialog) {
   if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
 }
 
-function openDayDetail(opener) {
+async function openDayDetail(date, opener) {
+  if (!date || !db) return;
+  selectedHistoryDate = date;
+  await renderDayDetail(date);
+  document.querySelectorAll("[data-history-date]").forEach((cell) => {
+    cell.classList.toggle("calendar-cell--selected", cell.dataset.historyDate === date);
+  });
   if (window.matchMedia("(max-width: 720px)").matches) {
     openDialog(document.querySelector("#dayDetailDialog"), opener);
     return;
@@ -465,6 +517,7 @@ async function saveMealFromDrawer(event) {
   try {
     await saveMealBundle(db, mealBundleFromDraft());
     await renderTodayPage();
+    await renderHistoryPage();
     await renderSyncStatus();
     closeDialog(mealDrawer);
     showToast("已保存餐食");
@@ -531,6 +584,214 @@ async function renderTodayPage() {
   if (statusTitle) statusTitle.textContent = foods.length ? "今天吃过的食材" : "食材状态";
 }
 
+function calendarMealStickerMarkup(meal, date) {
+  const milkFeed = meal.milkFeed;
+  const milkAccessible = milkFeed
+    ? `，奶提供${milkValue(milkFeed.offeredMl)}毫升，摄入${milkValue(milkFeed.consumedMl)}毫升`
+    : "";
+  const milk = milkFeed ? `
+    <span class="meal-milk">
+      <span>奶 ${escapeHtml(milkFeed.feedTime || "--:--")}</span>
+      <strong>${milkValue(milkFeed.offeredMl)} / ${milkValue(milkFeed.consumedMl)} ml</strong>
+      <small>提供 / 摄入</small>
+    </span>` : "";
+  return `
+    <button class="meal-sticker meal-sticker--actual meal-sticker--calendar${milkFeed ? " has-milk" : ""}" type="button"
+      data-testid="calendar-meal-sticker" data-open-day-detail data-date="${escapeHtml(date)}"
+      aria-label="${escapeHtml(`${shortDate(date)} ${meal.mealTime} ${meal.foodSummary}${milkAccessible}`)}">
+      <span class="meal-time">${escapeHtml(meal.mealTime)}</span>
+      <span class="meal-food"><strong>${escapeHtml(meal.foodSummary)}</strong><span>${escapeHtml(meal.title || "餐食记录")}</span></span>
+      ${milk}
+    </button>`;
+}
+
+function renderMonthGrid(bundles = historyBundles) {
+  const container = document.querySelector('[data-testid="history-calendar"]');
+  if (!container) return;
+  const year = historyCursor.getFullYear();
+  const month = historyCursor.getMonth();
+  const first = new Date(year, month, 1);
+  const firstOffset = (first.getDay() + 6) % 7;
+  const dayCount = new Date(year, month + 1, 0).getDate();
+  const cellCount = Math.ceil((firstOffset + dayCount) / 7) * 7;
+  const grouped = groupMealsForCalendar(bundles, monthKey(historyCursor));
+  const today = localDate();
+  const cells = [];
+
+  for (let index = 0; index < cellCount; index += 1) {
+    const dayNumber = index - firstOffset + 1;
+    if (dayNumber < 1 || dayNumber > dayCount) {
+      const outside = new Date(year, month, dayNumber);
+      cells.push(`<span class="calendar-cell calendar-cell--outside" aria-hidden="true"><span class="calendar-date">${outside.getDate()}</span></span>`);
+      continue;
+    }
+    const date = localDate(new Date(year, month, dayNumber));
+    const day = grouped.get(date) ?? { visible: [], remainingCount: 0 };
+    const classes = ["calendar-cell"];
+    if (date === today) classes.push("calendar-cell--today");
+    if (date === selectedHistoryDate) classes.push("calendar-cell--selected");
+    cells.push(`
+      <div class="${classes.join(" ")}" data-testid="history-date-${date}" data-history-date="${date}">
+        <button class="calendar-date-button" type="button" data-open-day-detail data-date="${date}" aria-label="查看${shortDate(date)}详情">
+          <span class="calendar-date">${dayNumber}</span>${date === today ? '<span class="today-label">今天</span>' : ""}
+        </button>
+        <div class="calendar-meals">${day.visible.map((meal) => calendarMealStickerMarkup(meal, date)).join("")}</div>
+        ${day.remainingCount ? `<button class="calendar-more" type="button" data-open-day-detail data-date="${date}">还有 ${day.remainingCount} 餐</button>` : ""}
+      </div>`);
+  }
+  container.innerHTML = cells.join("");
+}
+
+function renderWeekTimeline(bundles = historyBundles) {
+  const container = document.querySelector('[data-testid="history-week-timeline"]');
+  if (!container) return;
+  const { start } = weekBounds(historyCursor);
+  const bundlesByDate = new Map();
+  for (const bundle of bundles) {
+    const date = bundle.meal.date;
+    const meals = bundlesByDate.get(date) ?? [];
+    meals.push({
+      ...bundle.meal,
+      entries: bundle.entries,
+      milkFeed: bundle.milkFeed,
+      foodSummary: bundle.entries.map((entry) => entry.foodName).filter(Boolean).join("、") || bundle.meal.title || "未命名餐食"
+    });
+    bundlesByDate.set(date, meals);
+  }
+  const sections = [];
+  const first = parseLocalDate(start);
+  for (let offset = 0; offset < 7; offset += 1) {
+    const value = new Date(first);
+    value.setDate(first.getDate() + offset);
+    const date = localDate(value);
+    const meals = (bundlesByDate.get(date) ?? []).sort((left, right) => String(left.mealTime).localeCompare(String(right.mealTime)));
+    sections.push(`
+      <section class="week-day-group${date === selectedHistoryDate ? " is-selected" : ""}" data-history-date="${date}">
+        <button class="week-day-heading" type="button" data-open-day-detail data-date="${date}" aria-label="查看${shortDate(date)}详情">
+          <strong>${escapeHtml(displayDate(date, { weekday: true }).replace(String(value.getFullYear()) + "年", ""))}</strong>
+          <span>${meals.length ? `${meals.length} 餐` : "暂无记录"}</span>
+        </button>
+        <div class="week-meal-list">${meals.map((meal) => calendarMealStickerMarkup(meal, date)).join("")}</div>
+      </section>`);
+  }
+  container.innerHTML = sections.join("");
+}
+
+function detailMealMarkup(bundle) {
+  const { meal, entries, milkFeed } = bundle;
+  const entriesMarkup = entries.map((entry) => `
+    <section class="detail-food-entry">
+      <h4>${escapeHtml(entry.foodName)}</h4>
+      <dl>
+        <div><dt>进食量</dt><dd>${escapeHtml(entry.amount || "未记录")}</dd></div>
+        <div><dt>形态</dt><dd>${escapeHtml(entry.form || "未记录")}</dd></div>
+        <div><dt>方式</dt><dd>${escapeHtml(entry.method || "未记录")}</dd></div>
+        <div><dt>喜欢程度</dt><dd>${escapeHtml(entry.preference || "未记录")}</dd></div>
+      </dl>
+      <p class="entry-observation"><strong>观察</strong> ${entry.observeIndividually ? "单独观察 · " : ""}${entry.isSmooth === false ? "不太顺利" : "顺利"}${entry.notes ? ` · ${escapeHtml(entry.notes)}` : ""}</p>
+    </section>`).join("");
+  const milkMarkup = milkFeed ? `
+    <div class="detail-milk">
+      <span>奶 ${escapeHtml(milkFeed.feedTime || "--:--")}</span>
+      <strong>${milkValue(milkFeed.offeredMl)} / ${milkValue(milkFeed.consumedMl)} ml</strong>
+      <small>提供 / 摄入</small>
+    </div>` : "";
+  const title = meal.title || entries.map((entry) => entry.foodName).join("、") || "未命名餐食";
+  return `
+    <article class="day-detail-meal" data-testid="day-detail-meal" data-meal-id="${escapeHtml(meal.id)}">
+      <header><time>${escapeHtml(meal.mealTime)}</time><h3>${escapeHtml(title)}</h3></header>
+      <div class="detail-food-list">${entriesMarkup}</div>
+      ${milkMarkup}
+      ${meal.notes ? `<p class="meal-notes"><strong>餐食备注</strong> ${escapeHtml(meal.notes)}</p>` : ""}
+      <div class="detail-meal-actions">
+        <button class="secondary-button" type="button" data-open-meal-drawer data-meal-id="${escapeHtml(meal.id)}" aria-label="编辑${escapeHtml(title)}">编辑餐食</button>
+        <button class="text-danger-button" type="button" data-delete-meal data-meal-id="${escapeHtml(meal.id)}" aria-label="删除${escapeHtml(title)}">删除餐食</button>
+      </div>
+    </article>`;
+}
+
+async function bundlesForDate(date) {
+  const meals = (await listMealsByDateRange(db, date, date)).filter((meal) => meal.accountId === activeAccountId);
+  const bundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  return bundles.sort((left, right) => String(left.meal.mealTime).localeCompare(String(right.meal.mealTime)));
+}
+
+async function renderDayDetail(date) {
+  const bundles = await bundlesForDate(date);
+  const title = displayDate(date, { weekday: true });
+  const markup = bundles.length
+    ? `<div class="day-detail-list">${bundles.map(detailMealMarkup).join("")}</div>`
+    : '<p class="detail-note">这个日期还没有餐食记录。</p>';
+  const desktopTitle = document.querySelector("#history-detail-title");
+  const mobileTitle = document.querySelector("#day-detail-title");
+  if (desktopTitle) desktopTitle.textContent = title;
+  if (mobileTitle) mobileTitle.textContent = title;
+  document.querySelectorAll("[data-day-detail-content]").forEach((container) => { container.innerHTML = markup; });
+}
+
+async function renderHistoryPage() {
+  if (!db) return;
+  const bounds = historyView === "month" ? monthBounds(historyCursor) : weekBounds(historyCursor);
+  const meals = (await listMealsByDateRange(db, bounds.start, bounds.end)).filter((meal) => meal.accountId === activeAccountId);
+  historyBundles = (await Promise.all(meals.map((meal) => getMealBundle(db, meal.id)))).filter(Boolean);
+  const monthView = document.querySelector("#historyMonthView");
+  const weekView = document.querySelector("#historyWeekView");
+  monthView.hidden = historyView !== "month";
+  weekView.hidden = historyView !== "week";
+  const title = document.querySelector("#calendar-title");
+  const previous = document.querySelector("[data-history-previous]");
+  const next = document.querySelector("[data-history-next]");
+  if (historyView === "month") {
+    title.textContent = `${historyCursor.getFullYear()}年${historyCursor.getMonth() + 1}月`;
+    previous.setAttribute("aria-label", "上个月");
+    previous.title = "上个月";
+    next.setAttribute("aria-label", "下个月");
+    next.title = "下个月";
+    renderMonthGrid(historyBundles);
+  } else {
+    title.textContent = `${shortDate(bounds.start)} - ${shortDate(bounds.end)}`;
+    previous.setAttribute("aria-label", "上一周");
+    previous.title = "上一周";
+    next.setAttribute("aria-label", "下一周");
+    next.title = "下一周";
+    renderWeekTimeline(historyBundles);
+  }
+  if (selectedHistoryDate) await renderDayDetail(selectedHistoryDate);
+}
+
+async function openDeleteMealConfirmation(mealId, opener) {
+  const bundle = await getMealBundle(db, mealId);
+  if (!bundle) return;
+  pendingDeleteMealId = mealId;
+  const title = bundle.meal.title || bundle.entries.map((entry) => entry.foodName).join("、") || "未命名餐食";
+  document.querySelector("#delete-meal-title").textContent = `删除${title}？`;
+  document.querySelector("#delete-meal-description").textContent = `${displayDate(bundle.meal.date)} · 餐食和关联的食材、奶量记录会一起删除。`;
+  openDialog(document.querySelector("#deleteMealDialog"), opener);
+}
+
+async function confirmDeleteMeal() {
+  if (!pendingDeleteMealId || !db) return;
+  const confirmButton = document.querySelector("[data-confirm-delete-meal]");
+  confirmButton.disabled = true;
+  try {
+    const deleted = await softDeleteMealBundle(db, pendingDeleteMealId);
+    if (!deleted) return;
+    pendingDeleteMealId = null;
+    await renderTodayPage();
+    await renderHistoryPage();
+    await renderSyncStatus();
+    closeDialog(document.querySelector("#deleteMealDialog"));
+    showToast("已删除餐食");
+    const syncState = syncService?.getState();
+    if (syncState?.accountId && navigator.onLine) syncService.syncNow().catch(() => {});
+  } catch (error) {
+    console.error(error);
+    showToast("删除失败，请重试");
+  } finally {
+    confirmButton.disabled = false;
+  }
+}
+
 async function renderSyncStatus(state = syncService?.getState()) {
   if (!db) return;
   const accountId = state?.accountId ?? activeAccountId;
@@ -557,6 +818,14 @@ pageTriggers.forEach((trigger) => {
 });
 
 document.addEventListener("click", (event) => {
+  const deleteMealButton = event.target.closest("[data-delete-meal]");
+  if (deleteMealButton) {
+    openDeleteMealConfirmation(deleteMealButton.dataset.mealId, deleteMealButton).catch((error) => {
+      console.error(error);
+      showToast("无法打开删除确认");
+    });
+    return;
+  }
   const mealOpener = event.target.closest("[data-open-meal-drawer]");
   if (mealOpener) {
     openMealDrawer({ mealId: mealOpener.dataset.mealId || null, opener: mealOpener }).catch((error) => {
@@ -567,7 +836,10 @@ document.addEventListener("click", (event) => {
   }
   const dayOpener = event.target.closest("[data-open-day-detail]");
   if (dayOpener) {
-    openDayDetail(dayOpener);
+    openDayDetail(dayOpener.dataset.date, dayOpener).catch((error) => {
+      console.error(error);
+      showToast("无法打开单日详情");
+    });
     return;
   }
   const namedDialogOpener = event.target.closest("[data-open-dialog]");
@@ -606,6 +878,38 @@ document.querySelectorAll(".segmented-control:not(.smooth-control)").forEach((co
       button.setAttribute("aria-pressed", String(selected));
     });
   });
+});
+
+document.querySelector('[data-testid="history-month-view"]').addEventListener("click", () => {
+  historyView = "month";
+  if (selectedHistoryDate) historyCursor = parseLocalDate(selectedHistoryDate);
+  renderHistoryPage().catch((error) => console.error(error));
+});
+
+document.querySelector('[data-testid="history-week-view"]').addEventListener("click", () => {
+  historyView = "week";
+  if (selectedHistoryDate) historyCursor = parseLocalDate(selectedHistoryDate);
+  renderHistoryPage().catch((error) => console.error(error));
+});
+
+document.querySelector("[data-history-previous]").addEventListener("click", () => {
+  const next = new Date(historyCursor);
+  if (historyView === "month") next.setMonth(next.getMonth() - 1, 1);
+  else next.setDate(next.getDate() - 7);
+  historyCursor = next;
+  renderHistoryPage().catch((error) => console.error(error));
+});
+
+document.querySelector("[data-history-next]").addEventListener("click", () => {
+  const next = new Date(historyCursor);
+  if (historyView === "month") next.setMonth(next.getMonth() + 1, 1);
+  else next.setDate(next.getDate() + 7);
+  historyCursor = next;
+  renderHistoryPage().catch((error) => console.error(error));
+});
+
+document.querySelector("[data-confirm-delete-meal]").addEventListener("click", () => {
+  confirmDeleteMeal().catch((error) => console.error(error));
 });
 
 mealDrawer.addEventListener("input", (event) => {
@@ -744,7 +1048,7 @@ async function initializeApp() {
       activeAccountId = state.accountId ?? "local";
       renderSyncStatus(state).catch(() => {});
     },
-    onDataChange: () => renderTodayPage().catch(() => {})
+    onDataChange: () => Promise.all([renderTodayPage(), renderHistoryPage()]).catch(() => {})
   });
   await renderTodayPage();
   await syncService.initialize();
@@ -759,4 +1063,13 @@ initializeApp().catch((error) => {
 });
 
 window.observationShell = Object.freeze({ setActivePage, openDialog, showToast });
-window.observationApp = Object.freeze({ openMealDrawer, renderMealEntries, saveMealFromDrawer, renderTodayPage });
+window.observationApp = Object.freeze({
+  openMealDrawer,
+  renderMealEntries,
+  saveMealFromDrawer,
+  renderTodayPage,
+  renderHistoryPage,
+  renderMonthGrid,
+  renderWeekTimeline,
+  openDayDetail
+});

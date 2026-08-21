@@ -110,45 +110,17 @@
         <div class="history-workspace">
           <section class="calendar-panel sticker-card" aria-labelledby="calendar-title">
             <div class="calendar-toolbar">
-              <button class="icon-button" type="button" aria-label="上个月" title="上个月">‹</button>
-              <h2 id="calendar-title">2026年8月</h2>
-              <button class="icon-button" type="button" aria-label="下个月" title="下个月">›</button>
+              <button class="icon-button" type="button" data-history-previous aria-label="上个月" title="上个月">‹</button>
+              <h2 id="calendar-title">本月</h2>
+              <button class="icon-button" type="button" data-history-next aria-label="下个月" title="下个月">›</button>
             </div>
-            <div class="calendar-scroll" tabindex="0" aria-label="月份日历，可横向滚动">
+            <div class="calendar-scroll" id="historyMonthView" tabindex="0" aria-label="月份日历，可横向滚动">
               <div class="calendar-grid calendar-weekdays" aria-hidden="true">
                 <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
               </div>
-              <div class="calendar-grid calendar-days" data-testid="history-calendar">
-                <span class="calendar-cell calendar-cell--outside"><span class="calendar-date">27</span></span>
-                <span class="calendar-cell calendar-cell--outside"><span class="calendar-date">28</span></span>
-                <span class="calendar-cell calendar-cell--outside"><span class="calendar-date">29</span></span>
-                <span class="calendar-cell calendar-cell--outside"><span class="calendar-date">30</span></span>
-                <span class="calendar-cell calendar-cell--outside"><span class="calendar-date">31</span></span>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月1日，无餐食记录"><span class="calendar-date">1</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月2日，无餐食记录"><span class="calendar-date">2</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月3日，无餐食记录"><span class="calendar-date">3</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月4日，无餐食记录"><span class="calendar-date">4</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月5日，无餐食记录"><span class="calendar-date">5</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月6日，无餐食记录"><span class="calendar-date">6</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月7日，无餐食记录"><span class="calendar-date">7</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月8日，无餐食记录"><span class="calendar-date">8</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月9日，无餐食记录"><span class="calendar-date">9</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月10日，无餐食记录"><span class="calendar-date">10</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月11日，无餐食记录"><span class="calendar-date">11</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月12日，无餐食记录"><span class="calendar-date">12</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月13日，无餐食记录"><span class="calendar-date">13</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月14日，无餐食记录"><span class="calendar-date">14</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月15日，无餐食记录"><span class="calendar-date">15</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月16日，无餐食记录"><span class="calendar-date">16</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月17日，无餐食记录"><span class="calendar-date">17</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月18日，无餐食记录"><span class="calendar-date">18</span></button>
-                <button class="calendar-cell calendar-cell--today" type="button" data-open-day-detail aria-label="8月19日，今天，无餐食记录"><span class="calendar-date">19</span><span class="today-label">今天</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月20日，无餐食记录"><span class="calendar-date">20</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月21日，无餐食记录"><span class="calendar-date">21</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月22日，无餐食记录"><span class="calendar-date">22</span></button>
-                <button class="calendar-cell" type="button" data-open-day-detail aria-label="8月23日，无餐食记录"><span class="calendar-date">23</span></button>
-              </div>
+              <div class="calendar-grid calendar-days" data-testid="history-calendar"></div>
             </div>
+            <div class="week-timeline" id="historyWeekView" data-testid="history-week-timeline" hidden></div>
             <p class="calendar-hint">手机上可横向滑动查看完整一周。</p>
           </section>
 
@@ -159,8 +131,9 @@
                 <h2 id="history-detail-title">未选择日期</h2>
               </div>
             </div>
-            <p class="detail-note">选择有记录的日期后，这里会按餐次显示完整信息。</p>
-            <button class="secondary-button" type="button" disabled>查看单日详情</button>
+            <div data-day-detail-content>
+              <p class="detail-note">选择日期后，这里会按餐次显示完整信息。</p>
+            </div>
           </aside>
         </div>
       </section>
@@ -276,8 +249,7 @@
         <div><p>历史记录</p><h2 id="day-detail-title">单日详情</h2></div>
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭单日详情" title="关闭">×</button>
       </div>
-      <p class="detail-note">这个日期还没有餐食记录。</p>
-      <button class="secondary-button" type="button" data-close-dialog>关闭详情</button>
+      <div data-day-detail-content><p class="detail-note">这个日期还没有餐食记录。</p></div>
     </dialog>
 
     <template id="calendarMealStickerTemplate">
@@ -332,10 +304,10 @@
         <div><p>删除记录</p><h2 id="delete-meal-title">删除这餐？</h2></div>
         <button class="icon-button" type="button" data-close-dialog aria-label="关闭删除确认" title="关闭">×</button>
       </div>
-      <p>餐食和关联的食材、奶量记录会一起删除。</p>
+      <p id="delete-meal-description">餐食和关联的食材、奶量记录会一起删除。</p>
       <div class="dialog-actions">
         <button class="secondary-button" type="button" data-close-dialog>取消</button>
-        <button class="primary-button danger-solid" type="button">删除这餐</button>
+        <button class="primary-button danger-solid" type="button" data-confirm-delete-meal>删除这餐</button>
       </div>
     </dialog>
 
@@ -346,6 +318,6 @@
     <div class="sr-only" id="syncStatus" role="status" aria-live="polite">仅保存在这台设备</div>
 
     <script src="./runtime-config.js"></script>
-    <script type="module" src="./app.js?v=7"></script>
+    <script type="module" src="./app.js?v=8"></script>
   </body>
 </html>
