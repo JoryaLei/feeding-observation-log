@@ -729,6 +729,16 @@ async function renderDayDetail(date) {
   document.querySelectorAll("[data-day-detail-content]").forEach((container) => { container.innerHTML = markup; });
 }
 
+function resetDayDetail() {
+  const desktopTitle = document.querySelector("#history-detail-title");
+  const mobileTitle = document.querySelector("#day-detail-title");
+  if (desktopTitle) desktopTitle.textContent = "未选择日期";
+  if (mobileTitle) mobileTitle.textContent = "单日详情";
+  document.querySelectorAll("[data-day-detail-content]").forEach((container) => {
+    container.innerHTML = '<p class="detail-note">选择日期后，这里会按餐次显示完整信息。</p>';
+  });
+}
+
 async function renderHistoryPage() {
   if (!db) return;
   const bounds = historyView === "month" ? monthBounds(historyCursor) : weekBounds(historyCursor);
@@ -757,6 +767,7 @@ async function renderHistoryPage() {
     renderWeekTimeline(historyBundles);
   }
   if (selectedHistoryDate) await renderDayDetail(selectedHistoryDate);
+  else resetDayDetail();
 }
 
 async function openDeleteMealConfirmation(mealId, opener) {
@@ -897,6 +908,7 @@ document.querySelector("[data-history-previous]").addEventListener("click", () =
   if (historyView === "month") next.setMonth(next.getMonth() - 1, 1);
   else next.setDate(next.getDate() - 7);
   historyCursor = next;
+  selectedHistoryDate = null;
   renderHistoryPage().catch((error) => console.error(error));
 });
 
@@ -905,6 +917,7 @@ document.querySelector("[data-history-next]").addEventListener("click", () => {
   if (historyView === "month") next.setMonth(next.getMonth() + 1, 1);
   else next.setDate(next.getDate() + 7);
   historyCursor = next;
+  selectedHistoryDate = null;
   renderHistoryPage().catch((error) => console.error(error));
 });
 

@@ -232,6 +232,23 @@ test("day detail edits in place and only soft deletes after explicit confirmatio
   expect(afterDelete.milkFeeds.find((milk) => milk.mealId === "history-meal-2").deletedAt).toBeTruthy();
 });
 
+test("range navigation clears a selected day before showing the next month", async ({ page }, testInfo) => {
+  await seedHistoryMeals(page);
+  await page.locator('[data-page-target="history"]:visible').first().click();
+  await page.getByTestId("history-date-2026-08-18").getByRole("button", { name: "查看8月18日详情" }).click();
+  if (testInfo.project.name === "mobile") {
+    await page.locator("#dayDetailDialog").getByRole("button", { name: "关闭单日详情" }).click();
+  }
+  await expect(page.locator("#history-detail-title")).toContainText("2026年8月18日");
+
+  await page.getByRole("button", { name: "下个月" }).click();
+
+  await expect(page.locator("#calendar-title")).toHaveText("2026年9月");
+  await expect(page.locator("#history-detail-title")).toHaveText("未选择日期");
+  await expect(page.locator("#historyDayDetail")).not.toContainText("南瓜早餐");
+  await expect(page.locator("#dayDetailDialog")).not.toContainText("南瓜早餐");
+});
+
 test("meal drawer returns focus after Escape and cancel", async ({ page }) => {
   await page.goto("/");
   const opener = page.getByTestId("add-first-meal");
