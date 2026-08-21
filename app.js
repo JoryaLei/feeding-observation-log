@@ -502,6 +502,18 @@ function syncStaticDraftFields() {
   }
 }
 
+function ensureMilkDraft() {
+  if (!mealDraft || mealDraft.milkFeed) return;
+  const feedTime = mealForm.elements.milkTime.value || localTime();
+  mealDraft.milkFeed = {
+    id: createId(),
+    feedTime,
+    offeredMl: mealForm.elements.milkOffered.value,
+    consumedMl: mealForm.elements.milkConsumed.value
+  };
+  mealForm.elements.milkTime.value = feedTime;
+}
+
 function mealBundleFromDraft() {
   const timestamp = new Date().toISOString();
   const mealId = mealDraft.id ?? createId();
@@ -1260,6 +1272,18 @@ mealDrawer.addEventListener("input", (event) => {
     milkConsumed: "milkFeed.consumedMl"
   };
   if (staticErrorKeys[field.name]) delete draftErrors[staticErrorKeys[field.name]];
+  const milkDraftFields = {
+    milkTime: "feedTime",
+    milkOffered: "offeredMl",
+    milkConsumed: "consumedMl"
+  };
+  if (milkDraftFields[field.name]) {
+    const value = field.value;
+    ensureMilkDraft();
+    field.value = value;
+    mealDraft.milkFeed[milkDraftFields[field.name]] = value;
+    return;
+  }
   if (field.name === "mealTitle") {
     mealDraft.title = field.value;
     mealDraft.titleTouched = true;
@@ -1371,11 +1395,12 @@ mealDrawer.addEventListener("click", (event) => {
   }
 });
 
-document.querySelector("#milkSection").addEventListener("toggle", (event) => {
-  if (!mealDraft || !event.currentTarget.open || mealDraft.milkFeed) return;
-  const enteredTime = mealForm.elements.milkTime.value;
-  mealDraft.milkFeed = { id: createId(), feedTime: enteredTime || localTime(), offeredMl: "", consumedMl: "" };
-  mealForm.elements.milkTime.value = mealDraft.milkFeed.feedTime;
+const milkSection = document.querySelector("#milkSection");
+milkSection.querySelector("summary").addEventListener("click", () => {
+  if (!milkSection.open) ensureMilkDraft();
+});
+milkSection.addEventListener("toggle", (event) => {
+  if (event.currentTarget.open) ensureMilkDraft();
 });
 
 mealForm.addEventListener("submit", saveMealFromDrawer);
