@@ -377,7 +377,9 @@ export function createSyncService({
     onDataChange();
     let response;
     try {
-      response = await activeClient.rpc("delete_my_cloud_data");
+      response = await activeClient.rpc("delete_my_cloud_data", {
+        p_expected_account_id: deletionAccountId
+      });
     } catch {
       emit("local_only", { reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED });
       return { status: "failed", reason: ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE_UNCONFIRMED };

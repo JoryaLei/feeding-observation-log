@@ -487,6 +487,7 @@ test("cloud deletion makes retained records local-only until explicit re-enable"
   const paused = await service.syncNow();
   assert.equal(paused.reason, ACCOUNT_SYNC_MODE.LOCAL_ARCHIVE);
   assert.deepEqual(client.calls.map((call) => call.name), ["delete_my_cloud_data"]);
+  assert.deepEqual(client.calls[0].args, { p_expected_account_id: accountId });
 
   const resumed = await service.resumeCloudSync(context);
   assert.equal(resumed.status, "synced");

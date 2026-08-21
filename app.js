@@ -1000,6 +1000,8 @@ function conflictTimestamp(value) {
 
 function mealConflictEntryMarkup(entry) {
   const smooth = entry.isSmooth === false ? "不太顺利" : "顺利";
+  const isNewSuggestion = entry.isNewSuggestion ? "新食材" : "已有食材";
+  const observeIndividually = entry.observeIndividually ? "单独观察" : "非单独观察";
   return `<li>
     <strong>${escapeHtml(entry.foodName || "未命名食材")}</strong>
     <dl>
@@ -1008,6 +1010,8 @@ function mealConflictEntryMarkup(entry) {
       <div><dt>方式</dt><dd>${escapeHtml(entry.method || "未记录")}</dd></div>
       <div><dt>喜欢程度</dt><dd>${escapeHtml(entry.preference || "未记录")}</dd></div>
       <div><dt>进食情况</dt><dd>${smooth}</dd></div>
+      <div><dt>食材建议</dt><dd>${isNewSuggestion}</dd></div>
+      <div><dt>观察方式</dt><dd>${observeIndividually}</dd></div>
       <div><dt>观察备注</dt><dd>${escapeHtml(entry.notes || "无")}</dd></div>
     </dl>
   </li>`;

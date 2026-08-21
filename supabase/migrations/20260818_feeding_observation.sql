@@ -576,7 +576,7 @@ begin
 end;
 $$;
 
-create or replace function public.delete_my_cloud_data()
+create or replace function public.delete_my_cloud_data(p_expected_account_id uuid)
 returns jsonb
 language plpgsql
 security definer
@@ -589,6 +589,10 @@ declare
 begin
   if v_user_id is null then
     raise exception 'Authentication required' using errcode = '28000';
+  end if;
+
+  if v_user_id is distinct from p_expected_account_id then
+    raise exception 'Authenticated account does not match the expected account' using errcode = '28000';
   end if;
 
   delete from public.meals where user_id = v_user_id;
@@ -608,9 +612,9 @@ $$;
 revoke all on function public.apply_meal_sync(jsonb, jsonb, jsonb, bigint) from public, anon;
 revoke all on function public.apply_food_sync(jsonb, bigint) from public, anon;
 revoke all on function public.pull_all_changes() from public, anon;
-revoke all on function public.delete_my_cloud_data() from public, anon;
+revoke all on function public.delete_my_cloud_data(uuid) from public, anon;
 
 grant execute on function public.apply_meal_sync(jsonb, jsonb, jsonb, bigint) to authenticated;
 grant execute on function public.apply_food_sync(jsonb, bigint) to authenticated;
 grant execute on function public.pull_all_changes() to authenticated;
-grant execute on function public.delete_my_cloud_data() to authenticated;
+grant execute on function public.delete_my_cloud_data(uuid) to authenticated;

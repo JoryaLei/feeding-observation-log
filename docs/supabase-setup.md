@@ -61,7 +61,7 @@ Expected results:
 - exactly one `authenticated` all-operations owner policy exists per table and no `anon` policy exists;
 - `authenticated` has only `SELECT` on the four raw tables; it has no raw `INSERT`, `UPDATE`, or `DELETE` privilege;
 - all four RPCs are security-definer functions and their `proconfig` includes `search_path=""`;
-- `delete_my_cloud_data` has no arguments.
+- `delete_my_cloud_data` takes one UUID argument, `p_expected_account_id`.
 
 ## Verify isolation with two real accounts
 
@@ -166,6 +166,14 @@ await supabase.rpc("pull_all_changes");
 // equals account A's session.user.id, and B_MEAL_ID is absent.
 ```
 
-Finally, create one disposable A-owned meal, invoke `delete_my_cloud_data()` as account A, and verify only A-owned rows and their cascaded children disappear. Re-select `B_MEAL_ID` as account B and confirm it still exists. The delete RPC takes no user ID argument and must never be tested against production data.
+Finally, create one disposable A-owned meal, record account A's signed-in ID as `A_USER_ID`, then invoke the delete RPC as account A:
+
+```js
+await supabase.rpc("delete_my_cloud_data", {
+  p_expected_account_id: A_USER_ID
+});
+```
+
+Verify only A-owned rows and their cascaded children disappear. Re-select `B_MEAL_ID` as account B and confirm it still exists. Passing an ID that does not equal the signed-in account is rejected before deletion. Use only disposable, non-production data for this check; this delete RPC must never be tested against production data.
 
 Record the project environment, migration version, both opaque test-account labels (not emails or tokens), each expected result, and the verifier/date. A live project and two accounts are external prerequisites; this repository cannot complete that verification by itself.

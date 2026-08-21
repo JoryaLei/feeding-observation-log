@@ -692,12 +692,12 @@ test("settings explain local-only storage and conflict choices preserve focus", 
     id: "conflict-browser",
     local: {
       meal: { title: "本机南瓜", date: "2026-08-18", mealTime: "09:10", notes: "本机餐食备注", updatedAt: "2026-08-18T09:20:00" },
-      entries: [{ foodName: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢", isSmooth: true, notes: "接受良好" }],
+      entries: [{ foodName: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢", isSmooth: true, isNewSuggestion: true, observeIndividually: true, notes: "接受良好" }],
       milkFeed: { feedTime: "10:00", offeredMl: 150, consumedMl: 120 }
     },
     remote: {
       meal: { title: "云端南瓜", date: "2026-08-18", mealTime: "09:15", notes: "云端餐食备注", updatedAt: "2026-08-18T09:25:00" },
-      entries: [{ foodName: "南瓜", amount: "3 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "很喜欢", isSmooth: false, notes: "有些犹豫" }],
+      entries: [{ foodName: "南瓜", amount: "3 小勺", form: "碎末/颗粒", method: "手抓吃", preference: "很喜欢", isSmooth: false, isNewSuggestion: false, observeIndividually: false, notes: "有些犹豫" }],
       milkFeed: { feedTime: "10:20", offeredMl: 120, consumedMl: 90 }
     }
   }, document.querySelector('[data-testid="sync-now"]')));
@@ -709,6 +709,10 @@ test("settings explain local-only storage and conflict choices preserve focus", 
   await expect(conflict).toContainText("手抓吃");
   await expect(conflict).toContainText("很喜欢");
   await expect(conflict).toContainText("不太顺利");
+  await expect(conflict).toContainText("新食材");
+  await expect(conflict).toContainText("已有食材");
+  await expect(conflict).toContainText("单独观察");
+  await expect(conflict).toContainText("非单独观察");
   await expect(conflict).toContainText("喂奶 10:20 · 提供 120 ml · 摄入 90 ml");
   await expect(conflict.getByRole("button", { name: "保留本机版本" })).toBeVisible();
   await expect(conflict.getByRole("button", { name: "保留云端版本" })).toBeVisible();
