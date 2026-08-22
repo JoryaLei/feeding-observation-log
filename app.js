@@ -534,7 +534,7 @@ function resolveFoodSelection(index, displayName, { render = true } = {}) {
 function resolveTypedExistingFoods() {
   mealDraft.entries.forEach((entry, index) => {
     const existingFood = recentByFood.get(normalizeFoodName(entry.foodName));
-    if (existingFood && entry.foodId !== existingFood.id) {
+    if (existingFood && !entry.foodId) {
       resolveFoodSelection(index, entry.foodName, { render: false });
     }
   });

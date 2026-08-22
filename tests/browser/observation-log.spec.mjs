@@ -623,6 +623,7 @@ test("edits a meal in place while preserving meal and entry ids", async ({ page 
   await drawer.locator("[data-food-entry]").first().getByLabel("进食量").fill("3 小勺");
   await drawer.locator("[data-food-entry]").first().getByRole("button", { name: "很喜欢", exact: true }).click();
   await drawer.getByTestId("save-meal").click();
+  await expect(drawer).toBeHidden();
   await page.reload();
   await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
 
