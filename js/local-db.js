@@ -1,4 +1,4 @@
-import { createConflictCopy, normalizeFoodName, summarizeFood } from "./domain.js";
+import { createConflictCopy, normalizeFoodName, normalizeNutritionTags, summarizeFood } from "./domain.js";
 import { enqueueOperation } from "./sync-queue.js";
 
 const DATABASE_NAME = "feeding-observation-v1";
@@ -97,6 +97,7 @@ async function ensureFood(transaction, entry, accountId) {
     observeIndividually: entry.observeIndividually ?? Boolean(entry.isNewSuggestion),
     needsObservation: false,
     isStable: false,
+    nutritionTags: normalizeNutritionTags(entry.nutritionTags),
     version: 0,
     createdAt: now(),
     updatedAt: now()
@@ -317,7 +318,7 @@ export async function listFoodSummaries(db) {
   });
   const collator = new Intl.Collator("zh-CN");
   return foods
-    .map((food) => summarizeFood(food, visibleEntries))
+    .map((food) => summarizeFood({ ...food, nutritionTags: normalizeNutritionTags(food.nutritionTags) }, visibleEntries))
     .sort((left, right) => collator.compare(left.name ?? "", right.name ?? ""));
 }
 
@@ -328,7 +329,14 @@ export async function setFoodFlags(db, foodId, flags) {
     const foods = transaction.objectStore("foods");
     const food = await requestResult(foods.get(foodId));
     if (!food) throw new Error(`Unknown food: ${foodId}`);
-    const updatedFood = { ...food, ...flags, updatedAt: now() };
+    const updatedFood = {
+      ...food,
+      ...flags,
+      nutritionTags: Object.hasOwn(flags, "nutritionTags")
+        ? normalizeNutritionTags(flags.nutritionTags)
+        : normalizeNutritionTags(food.nutritionTags),
+      updatedAt: now()
+    };
     foods.put(updatedFood);
     if (await accountSyncEnabled(transaction, updatedFood.accountId)) {
       await replaceEntityOperation(transaction, {

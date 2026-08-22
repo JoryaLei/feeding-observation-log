@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createMealDraft, defaultMealTitle, normalizeFoodName,
-  validateMealDraft, groupMealsForCalendar, createConflictCopy, selectFoodForEntry, summarizeFood
+  validateMealDraft, groupMealsForCalendar, createConflictCopy, selectFoodForEntry, summarizeFood,
+  normalizeNutritionTags, feedingEaseForEntry
 } from "../../js/domain.js";
 
 test("first food gets default new-food observation flags", () => {
@@ -45,6 +46,19 @@ test("default title follows the entered food order", () => {
 
 test("normalization merges whitespace variants", () => {
   assert.equal(normalizeFoodName("  西 兰 花 "), "西兰花");
+});
+
+test("food tags keep allowed unique labels in display order", () => {
+  assert.deepEqual(
+    normalizeNutritionTags(["调味料", "碳水", "调味料", "未知标签"]),
+    ["碳水", "调味料"]
+  );
+});
+
+test("feeding ease reads legacy booleans without making a stronger claim", () => {
+  assert.equal(feedingEaseForEntry({ isSmooth: true }), "顺利");
+  assert.equal(feedingEaseForEntry({ isSmooth: false }), "不太顺利");
+  assert.equal(feedingEaseForEntry({ feedingEase: "很不顺利", isSmooth: true }), "很不顺利");
 });
 
 test("meal validation rejects missing food amount and impossible milk quantity", () => {

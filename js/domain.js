@@ -1,6 +1,8 @@
-export const FOOD_FORMS = ["糊状", "泥状", "碎末/颗粒", "条状/块状手指食物", "饼状", "其他"];
+export const FOOD_FORMS = ["糊状", "泥状", "碎末/颗粒", "条状/块状手指食物", "饼状", "汤水状", "其他"];
 export const FEEDING_METHODS = ["成人勺喂", "宝宝自己勺吃", "手抓吃", "其他"];
 export const PREFERENCE_LEVELS = ["很喜欢", "喜欢", "一般", "犹豫", "拒绝"];
+export const NUTRITION_TAGS = ["碳水", "脂肪", "动物蛋白", "植物蛋白", "膳食纤维", "调味料"];
+export const FEEDING_EASE_LEVELS = ["顺利", "不太顺利", "很不顺利"];
 
 const foodCollator = new Intl.Collator("zh-CN");
 
@@ -17,6 +19,16 @@ function formatTime(now) {
 
 export function normalizeFoodName(value) {
   return String(value ?? "").replace(/\s+/gu, "").trim();
+}
+
+export function normalizeNutritionTags(tags) {
+  const selected = new Set(Array.isArray(tags) ? tags : []);
+  return NUTRITION_TAGS.filter((tag) => selected.has(tag));
+}
+
+export function feedingEaseForEntry(entry) {
+  if (FEEDING_EASE_LEVELS.includes(entry?.feedingEase)) return entry.feedingEase;
+  return entry?.isSmooth === false ? "不太顺利" : "顺利";
 }
 
 export function selectFoodForEntry(entry, selectedFoodName, recentByFood) {
@@ -51,6 +63,8 @@ export function createMealDraft(now, recentByFood) {
       method: "",
       preference: "",
       isSmooth: null,
+      feedingEase: "顺利",
+      nutritionTags: [],
       isNewSuggestion: true,
       observeIndividually: true,
       notes: ""

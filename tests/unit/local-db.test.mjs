@@ -156,6 +156,23 @@ test("food summaries derive history and food flags create a food operation", asy
   db.close();
 });
 
+test("new food saves normalized tags and a very-not-smooth attempt", async () => {
+  const db = await freshDb();
+  await saveMealBundle(db, {
+    ...mealBundle(),
+    entries: [{
+      ...mealBundle().entries[0],
+      feedingEase: "很不顺利",
+      nutritionTags: ["膳食纤维", "碳水", "未知标签"]
+    }]
+  });
+
+  const [food] = await listFoodSummaries(db);
+  assert.deepEqual(food.nutritionTags, ["碳水", "膳食纤维"]);
+  assert.equal((await getMealBundle(db, "meal-1")).entries[0].feedingEase, "很不顺利");
+  db.close();
+});
+
 test("food summary picks the newer meal when meal times are equal", async () => {
   const db = await freshDb();
   await saveMealBundle(db, {
