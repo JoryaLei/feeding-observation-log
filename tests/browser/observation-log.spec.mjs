@@ -677,6 +677,46 @@ test("food library renders evidence, combines flags, and persists user status", 
   await expect(page.locator("#foodDetailDrawer").getByLabel("已稳定")).toBeChecked();
 });
 
+test("records soup-like food with a very-not-smooth feeding result", async ({ page }) => {
+  await openMealDrawer(page);
+  const drawer = page.locator("#mealDrawer");
+  const entry = drawer.locator("[data-food-entry]").first();
+  await completeFoodEntry(drawer, 0, {
+    name: "番茄汤", amount: "3 小勺", form: "汤水状", method: "成人勺喂", preference: "一般"
+  });
+  await entry.getByRole("button", { name: "很不顺利", exact: true }).click();
+  await drawer.getByTestId("save-meal").click();
+
+  const stored = await readStoredMeal(page);
+  expect(stored.entries[0]).toMatchObject({ form: "汤水状", feedingEase: "很不顺利" });
+});
+
+test("food library repeats multi-tag foods and keeps untagged foods visible", async ({ page }) => {
+  await openMealDrawer(page);
+  let drawer = page.locator("#mealDrawer");
+  let entry = drawer.locator("[data-food-entry]").first();
+  await entry.getByLabel("食材名称").fill("燕麦");
+  await entry.getByLabel("碳水").check();
+  await entry.getByLabel("膳食纤维").check();
+  await completeFoodEntry(drawer, 0, {
+    name: "燕麦", amount: "2 小勺", form: "糊状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+
+  await page.getByTestId("add-meal-primary").click();
+  drawer = page.locator("#mealDrawer");
+  entry = drawer.locator("[data-food-entry]").first();
+  await completeFoodEntry(drawer, 0, {
+    name: "南瓜", amount: "2 小勺", form: "泥状", method: "成人勺喂", preference: "喜欢"
+  });
+  await drawer.getByTestId("save-meal").click();
+
+  await page.locator('[data-page-target="foods"]:visible').first().click();
+  await expect(page.getByTestId("food-category-碳水")).toContainText("燕麦");
+  await expect(page.getByTestId("food-category-膳食纤维")).toContainText("燕麦");
+  await expect(page.getByTestId("food-category-未分类")).toContainText("南瓜");
+});
+
 test("settings explain local-only storage and conflict choices preserve focus", async ({ page }) => {
   await page.goto("/");
   await page.locator('[data-page-target="settings"]:visible').first().click();

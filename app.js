@@ -1,11 +1,15 @@
 import {
   FEEDING_METHODS,
+  FEEDING_EASE_LEVELS,
   FOOD_FORMS,
+  NUTRITION_TAGS,
   PREFERENCE_LEVELS,
   createMealDraft,
   defaultMealTitle,
+  feedingEaseForEntry,
   groupMealsForCalendar,
   normalizeFoodName,
+  normalizeNutritionTags,
   selectFoodForEntry,
   validateMealDraft
 } from "./js/domain.js";
@@ -289,6 +293,25 @@ function preferenceMarkup(entry, index) {
   }).join("");
 }
 
+function feedingEaseMarkup(entry, index) {
+  const feedingEase = feedingEaseForEntry(entry);
+  return FEEDING_EASE_LEVELS.map((level) => {
+    const selected = feedingEase === level;
+    return `<button type="button" data-entry-index="${index}" data-set-feeding-ease="${escapeHtml(level)}" aria-pressed="${selected}" class="${selected ? "is-selected" : ""}">${escapeHtml(level)}</button>`;
+  }).join("");
+}
+
+function nutritionTagMarkup(entry, index) {
+  if (!entry.isNewSuggestion) return "";
+  const selected = new Set(normalizeNutritionTags(entry.nutritionTags));
+  return `<fieldset class="choice-fieldset nutrition-tag-choice">
+    <legend>食材分类</legend>
+    <div class="nutrition-tag-control">${NUTRITION_TAGS.map((tag) => `
+      <label><input type="checkbox" data-entry-index="${index}" data-entry-tag value="${escapeHtml(tag)}"${selected.has(tag) ? " checked" : ""} />${escapeHtml(tag)}</label>`).join("")}
+    </div>
+  </fieldset>`;
+}
+
 function foodSuggestionMarkup(index, query = "") {
   const normalized = normalizeFoodName(query);
   const exact = recentByFood.has(normalized);
@@ -307,7 +330,7 @@ function foodSuggestionMarkup(index, query = "") {
 }
 
 function shouldShowAdvanced(entry) {
-  return entry.advancedOpen || entry.isNewSuggestion || entry.observeIndividually || entry.isSmooth === false || Boolean(entry.notes);
+  return entry.advancedOpen || entry.isNewSuggestion || entry.observeIndividually || feedingEaseForEntry(entry) !== "顺利" || Boolean(entry.notes);
 }
 
 function entryStatusMarkup(entry) {
@@ -355,8 +378,7 @@ function renderMealEntries(draft = mealDraft) {
         <fieldset class="choice-fieldset">
           <legend>进食顺利</legend>
           <div class="segmented-control smooth-control" role="group" aria-label="进食顺利">
-            <button type="button" data-entry-index="${index}" data-set-smooth="true" aria-pressed="${entry.isSmooth !== false}" class="${entry.isSmooth !== false ? "is-selected" : ""}">顺利</button>
-            <button type="button" data-entry-index="${index}" data-set-smooth="false" aria-pressed="${entry.isSmooth === false}" class="${entry.isSmooth === false ? "is-selected" : ""}">不太顺利</button>
+            ${feedingEaseMarkup(entry, index)}
           </div>
         </fieldset>
         ${advanced ? "" : `<button class="secondary-button entry-observation-button" type="button" data-show-observation="${index}">记录观察</button>`}
@@ -365,6 +387,7 @@ function renderMealEntries(draft = mealDraft) {
             <label><input type="checkbox" data-entry-index="${index}" data-entry-field="isNewSuggestion"${entry.isNewSuggestion ? " checked" : ""} />新食材</label>
             <label><input type="checkbox" data-entry-index="${index}" data-entry-field="observeIndividually"${entry.observeIndividually ? " checked" : ""} />单独观察</label>
           </div>
+          ${nutritionTagMarkup(entry, index)}
           <label>观察备注<textarea rows="2" data-entry-index="${index}" data-entry-field="notes" aria-label="观察备注" placeholder="可选，记录不太顺利或需要留意的情况">${escapeHtml(entry.notes)}</textarea></label>
         </div>
       </fieldset>`;
@@ -387,6 +410,13 @@ function updateResolvedFoodEntry(index) {
   }
 
   shell.querySelector(".entry-status-line").innerHTML = entryStatusMarkup(entry);
+  const tagControls = shell.querySelectorAll("[data-entry-tag]");
+  if (Boolean(tagControls.length) !== Boolean(entry.isNewSuggestion)) {
+    renderMealEntries();
+    return;
+  }
+  const selectedTags = new Set(normalizeNutritionTags(entry.nutritionTags));
+  tagControls.forEach((field) => { field.checked = selectedTags.has(field.value); });
   const advanced = shouldShowAdvanced(entry);
   const advancedFields = shell.querySelector(".entry-advanced");
   advancedFields.hidden = !advanced;
@@ -416,6 +446,8 @@ function entryFromNewDraft(entry, index) {
     method: entry.method ?? "",
     preference: entry.preference ?? "",
     isSmooth: entry.isSmooth ?? true,
+    feedingEase: feedingEaseForEntry(entry),
+    nutritionTags: normalizeNutritionTags(entry.nutritionTags),
     isNewSuggestion: entry.isNewSuggestion ?? true,
     observeIndividually: entry.observeIndividually ?? true,
     notes: entry.notes ?? "",
@@ -492,6 +524,7 @@ function resolveFoodSelection(index, displayName, { render = true } = {}) {
     selected.observeIndividually = entry.observeIndividually ?? true;
   } else {
     selected.foodId = recentByFood.get(normalized)?.id;
+    selected.nutritionTags = [];
   }
   mealDraft.entries[index] = entryFromNewDraft(selected, index);
   updateAutomaticTitle();
@@ -517,6 +550,8 @@ function addFoodEntry() {
     method: previous.method ?? "",
     preference: "",
     isSmooth: true,
+    feedingEase: "顺利",
+    nutritionTags: [],
     isNewSuggestion: true,
     observeIndividually: true,
     notes: ""
@@ -559,6 +594,7 @@ function syncStaticDraftFields() {
       const field = shell.querySelector(`[data-entry-field="${fieldName}"]`);
       if (field) entry[fieldName] = field.checked;
     }
+    entry.nutritionTags = [...shell.querySelectorAll("[data-entry-tag]:checked")].map((field) => field.value);
   });
   if (!mealDraft.titleTouched) {
     mealDraft.title = defaultMealTitle(mealDraft.entries);
@@ -615,6 +651,8 @@ function mealBundleFromDraft() {
       accountId,
       foodName: String(entry.foodName).trim(),
       amount: String(entry.amount).trim(),
+      feedingEase: feedingEaseForEntry(entry),
+      isSmooth: feedingEaseForEntry(entry) === "顺利",
       sortOrder: index
     })),
     milkFeed: mealDraft.milkFeed ? {
@@ -735,7 +773,8 @@ function preferenceEvidence(food) {
 
 function foodCardMarkup(food) {
   const last = food.lastEntry;
-  const smoothCount = food.entries.filter((entry) => entry.isSmooth === true).length;
+  const smoothCount = food.entries.filter((entry) => feedingEaseForEntry(entry) === "顺利").length;
+  const nutritionTags = normalizeNutritionTags(food.nutritionTags);
   const statuses = [
     food.isNew && "新食材",
     food.observeIndividually && "单独观察",
@@ -746,6 +785,7 @@ function foodCardMarkup(food) {
     <span class="food-card-heading"><strong>${escapeHtml(food.name)}</strong><span>${escapeHtml(statuses.join(" · ") || "未设置状态")}</span></span>
     <span class="food-card-metrics"><b>已尝试 ${food.count} 次</b><span>进食顺利 ${smoothCount} 次</span></span>
     <span>最近：${last ? `${escapeHtml(last.date)} · ${escapeHtml(last.form || "未记录形态")} · ${escapeHtml(last.method || "未记录方式")}` : "暂无餐食记录"}</span>
+    <small class="food-card-tags">${escapeHtml(nutritionTags.join(" · ") || "未分类")}</small>
     <small>${escapeHtml(preferenceEvidence(food))}</small>
   </button>`;
 }
@@ -753,7 +793,7 @@ function foodCardMarkup(food) {
 function linkedMealMarkup(entry) {
   const title = entry.mealTitle || entry.foodName || "未命名餐食";
   const dateTime = [entry.date, entry.mealTime].filter(Boolean).join(" · ") || "时间未记录";
-  const evidence = [entry.amount, entry.form, entry.method].filter(Boolean).join(" · ") || "本次详情未记录";
+  const evidence = [entry.amount, entry.form, entry.method, feedingEaseForEntry(entry)].filter(Boolean).join(" · ") || "本次详情未记录";
   return `<li class="food-linked-meal" data-testid="food-linked-meal">
     <span><strong>${escapeHtml(title)}</strong><time datetime="${escapeHtml(`${entry.date || ""}T${entry.mealTime || ""}`)}">${escapeHtml(dateTime)}</time></span>
     <small>${escapeHtml(evidence)}</small>
@@ -777,8 +817,25 @@ export async function renderFoodLibrary() {
   empty.hidden = hasAny;
   grid.hidden = !hasAny;
   grid.innerHTML = visible.length
-    ? visible.map(foodCardMarkup).join("")
+    ? groupFoodsByNutritionTag(visible).map(({ label, foods }) => foodGroupMarkup(label, foods)).join("")
     : '<p class="inline-notice">没有同时符合这些筛选条件的食材。</p>';
+}
+
+function groupFoodsByNutritionTag(foods) {
+  const groups = NUTRITION_TAGS.map((label) => ({
+    label,
+    foods: foods.filter((food) => normalizeNutritionTags(food.nutritionTags).includes(label))
+  })).filter((group) => group.foods.length > 0);
+  const untagged = foods.filter((food) => normalizeNutritionTags(food.nutritionTags).length === 0);
+  if (untagged.length) groups.push({ label: "未分类", foods: untagged });
+  return groups;
+}
+
+function foodGroupMarkup(label, foods) {
+  return `<section class="food-category" data-testid="food-category-${escapeHtml(label)}" aria-label="${escapeHtml(label)}食材">
+    <h2>${escapeHtml(label)}</h2>
+    <div class="food-category-grid">${foods.map(foodCardMarkup).join("")}</div>
+  </section>`;
 }
 
 export function openFoodDetail(foodId, opener) {
@@ -801,6 +858,10 @@ export function openFoodDetail(foodId, opener) {
   ["isNew", "observeIndividually", "needsObservation", "isStable"].forEach((flag) => {
     form.elements[flag].checked = Boolean(food[flag]);
   });
+  const selectedTags = new Set(normalizeNutritionTags(food.nutritionTags));
+  form.querySelectorAll('[name="nutritionTags"]').forEach((field) => {
+    field.checked = selectedTags.has(field.value);
+  });
   openDialog(document.querySelector("#foodDetailDrawer"), opener);
 }
 
@@ -812,11 +873,14 @@ async function saveFoodFlags(event) {
     return;
   }
   const form = event.currentTarget;
-  const flags = Object.fromEntries(["isNew", "observeIndividually", "needsObservation", "isStable"].map((flag) => [flag, form.elements[flag].checked]));
+  const flags = {
+    ...Object.fromEntries(["isNew", "observeIndividually", "needsObservation", "isStable"].map((flag) => [flag, form.elements[flag].checked])),
+    nutritionTags: [...form.querySelectorAll('[name="nutritionTags"]:checked')].map((field) => field.value)
+  };
   await setFoodFlags(db, selectedFoodId, flags);
   closeDialog(document.querySelector("#foodDetailDrawer"));
   await Promise.all([renderFoodLibrary(), renderTodayPage(), renderSyncStatus()]);
-  showToast("食材状态已保存");
+  showToast("食材信息已保存");
 }
 
 function safeSyncNotice(state) {
@@ -999,7 +1063,7 @@ function conflictTimestamp(value) {
 }
 
 function mealConflictEntryMarkup(entry) {
-  const smooth = entry.isSmooth === false ? "不太顺利" : "顺利";
+  const smooth = feedingEaseForEntry(entry);
   const isNewSuggestion = entry.isNewSuggestion ? "新食材" : "已有食材";
   const observeIndividually = entry.observeIndividually ? "单独观察" : "非单独观察";
   return `<li>
@@ -1199,7 +1263,7 @@ function detailMealMarkup(bundle) {
         <div><dt>方式</dt><dd>${escapeHtml(entry.method || "未记录")}</dd></div>
         <div><dt>喜欢程度</dt><dd>${escapeHtml(entry.preference || "未记录")}</dd></div>
       </dl>
-      <p class="entry-observation"><strong>观察</strong> ${entry.observeIndividually ? "单独观察 · " : ""}${entry.isSmooth === false ? "不太顺利" : "顺利"}${entry.notes ? ` · ${escapeHtml(entry.notes)}` : ""}</p>
+      <p class="entry-observation"><strong>观察</strong> ${entry.observeIndividually ? "单独观察 · " : ""}${feedingEaseForEntry(entry)}${entry.notes ? ` · ${escapeHtml(entry.notes)}` : ""}</p>
     </section>`).join("");
   const milkMarkup = milkFeed ? `
     <div class="detail-milk">
@@ -1600,19 +1664,20 @@ mealDrawer.addEventListener("click", (event) => {
     }
     return;
   }
-  const smooth = event.target.closest("[data-set-smooth]");
-  if (smooth) {
-    const index = Number(smooth.dataset.entryIndex);
-    const isSmooth = smooth.dataset.setSmooth === "true";
-    mealDraft.entries[index].isSmooth = isSmooth;
-    const control = smooth.closest(".smooth-control");
+  const feedingEase = event.target.closest("[data-set-feeding-ease]");
+  if (feedingEase) {
+    const index = Number(feedingEase.dataset.entryIndex);
+    const level = feedingEase.dataset.setFeedingEase;
+    mealDraft.entries[index].feedingEase = level;
+    mealDraft.entries[index].isSmooth = level === "顺利";
+    const control = feedingEase.closest(".smooth-control");
     control.querySelectorAll("button").forEach((button) => {
-      const selected = button === smooth;
+      const selected = button === feedingEase;
       button.classList.toggle("is-selected", selected);
       button.setAttribute("aria-pressed", String(selected));
     });
-    if (!isSmooth) {
-      const shell = smooth.closest("[data-food-entry]");
+    if (level !== "顺利") {
+      const shell = feedingEase.closest("[data-food-entry]");
       shell.querySelector(".entry-advanced").hidden = false;
       shell.querySelector("[data-show-observation]")?.remove();
     }

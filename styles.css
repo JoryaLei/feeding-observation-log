@@ -1094,9 +1094,24 @@ button.status-pill {
 
 .food-library-grid {
   display: grid;
+  gap: 28px;
+  margin-top: 24px;
+}
+
+.food-category {
+  display: grid;
+  gap: 12px;
+}
+
+.food-category > h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.food-category-grid {
+  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
   gap: 16px;
-  margin-top: 24px;
 }
 
 .food-evidence-card {
@@ -1507,6 +1522,33 @@ dialog::backdrop {
 
 .smooth-control {
   justify-self: start;
+  flex-wrap: wrap;
+}
+
+.nutrition-tag-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.nutrition-tag-control label {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.nutrition-tag-control input {
+  width: 18px;
+  min-height: 18px;
+  margin: 0;
+}
+
+.food-card-tags {
+  color: var(--muted);
+  font-weight: 750;
 }
 
 .entry-advanced {
@@ -1920,7 +1962,7 @@ dialog::backdrop {
     gap: 16px;
   }
 
-  .food-library-grid {
+  .food-category-grid {
     grid-template-columns: 1fr;
   }
 
