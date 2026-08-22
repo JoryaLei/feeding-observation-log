@@ -7,6 +7,9 @@ create table public.foods (
   observe_individually boolean not null default true,
   needs_observation boolean not null default false,
   is_stable boolean not null default false,
+  nutrition_tags text[] not null default '{}' check (
+    nutrition_tags <@ array['碳水', '脂肪', '动物蛋白', '植物蛋白', '膳食纤维', '调味料']::text[]
+  ),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   version bigint not null default 1 check (version > 0),
@@ -46,6 +49,7 @@ create table public.food_entries (
   method text not null default '',
   preference text not null default '',
   is_smooth boolean,
+  feeding_ease text not null default '顺利' check (feeding_ease in ('顺利', '不太顺利', '很不顺利')),
   is_new_suggestion boolean not null default false,
   observe_individually boolean not null default false,
   notes text not null default '',
@@ -250,6 +254,7 @@ begin
           'method', e.method,
           'preference', e.preference,
           'isSmooth', e.is_smooth,
+          'feedingEase', e.feeding_ease,
           'isNewSuggestion', e.is_new_suggestion,
           'observeIndividually', e.observe_individually,
           'notes', e.notes,
@@ -328,6 +333,7 @@ begin
         method = coalesce(v_entry ->> 'method', method),
         preference = coalesce(v_entry ->> 'preference', preference),
         is_smooth = case when v_entry ? 'isSmooth' then (v_entry ->> 'isSmooth')::boolean else is_smooth end,
+        feeding_ease = coalesce(v_entry ->> 'feedingEase', case when (v_entry ->> 'isSmooth')::boolean = false then '不太顺利' else feeding_ease end),
         is_new_suggestion = coalesce((v_entry ->> 'isNewSuggestion')::boolean, is_new_suggestion),
         observe_individually = coalesce((v_entry ->> 'observeIndividually')::boolean, observe_individually),
         notes = coalesce(v_entry ->> 'notes', notes),
@@ -341,7 +347,7 @@ begin
       if v_affected = 0 then
         insert into public.food_entries (
           id, user_id, meal_id, food_id, food_name, amount, form, method,
-          preference, is_smooth, is_new_suggestion, observe_individually, notes, position
+          preference, is_smooth, feeding_ease, is_new_suggestion, observe_individually, notes, position
         )
         values (
           v_entry_id,
@@ -354,6 +360,7 @@ begin
           coalesce(v_entry ->> 'method', ''),
           coalesce(v_entry ->> 'preference', ''),
           (v_entry ->> 'isSmooth')::boolean,
+          coalesce(v_entry ->> 'feedingEase', case when (v_entry ->> 'isSmooth')::boolean = false then '不太顺利' else '顺利' end),
           coalesce((v_entry ->> 'isNewSuggestion')::boolean, false),
           coalesce((v_entry ->> 'observeIndividually')::boolean, false),
           coalesce(v_entry ->> 'notes', ''),
@@ -454,7 +461,7 @@ begin
   if p_expected_version = 0 then
     insert into public.foods (
       id, user_id, name, normalized_name, is_new, observe_individually,
-      needs_observation, is_stable, deleted_at
+      needs_observation, is_stable, nutrition_tags, deleted_at
     )
     values (
       v_food_id,
@@ -465,6 +472,9 @@ begin
       coalesce((p_food ->> 'observeIndividually')::boolean, true),
       coalesce((p_food ->> 'needsObservation')::boolean, false),
       coalesce((p_food ->> 'isStable')::boolean, false),
+      case when jsonb_typeof(p_food -> 'nutritionTags') = 'array'
+        then array(select jsonb_array_elements_text(p_food -> 'nutritionTags'))
+        else '{}'::text[] end,
       nullif(p_food ->> 'deletedAt', '')::timestamptz
     )
     on conflict (id) do nothing
@@ -478,6 +488,9 @@ begin
       observe_individually = coalesce((p_food ->> 'observeIndividually')::boolean, observe_individually),
       needs_observation = coalesce((p_food ->> 'needsObservation')::boolean, needs_observation),
       is_stable = coalesce((p_food ->> 'isStable')::boolean, is_stable),
+      nutrition_tags = case when p_food ? 'nutritionTags' and jsonb_typeof(p_food -> 'nutritionTags') = 'array'
+        then array(select jsonb_array_elements_text(p_food -> 'nutritionTags'))
+        else nutrition_tags end,
       deleted_at = case when p_food ? 'deletedAt' then nullif(p_food ->> 'deletedAt', '')::timestamptz else deleted_at end,
       updated_at = now(),
       version = version + 1
@@ -497,6 +510,7 @@ begin
       'observeIndividually', f.observe_individually,
       'needsObservation', f.needs_observation,
       'isStable', f.is_stable,
+      'nutritionTags', f.nutrition_tags,
       'createdAt', f.created_at,
       'updatedAt', f.updated_at,
       'version', f.version,
@@ -543,6 +557,7 @@ begin
         'id', e.id, 'accountId', e.user_id, 'mealId', e.meal_id, 'foodId', e.food_id,
         'foodName', e.food_name, 'amount', e.amount, 'form', e.form, 'method', e.method,
         'preference', e.preference, 'isSmooth', e.is_smooth,
+        'feedingEase', e.feeding_ease,
         'isNewSuggestion', e.is_new_suggestion, 'observeIndividually', e.observe_individually,
         'notes', e.notes, 'sortOrder', e.position, 'createdAt', e.created_at,
         'updatedAt', e.updated_at, 'version', e.version, 'deletedAt', e.deleted_at
@@ -566,6 +581,7 @@ begin
         'normalizedName', f.normalized_name, 'isNew', f.is_new,
         'observeIndividually', f.observe_individually,
         'needsObservation', f.needs_observation, 'isStable', f.is_stable,
+        'nutritionTags', f.nutrition_tags,
         'createdAt', f.created_at, 'updatedAt', f.updated_at,
         'version', f.version, 'deletedAt', f.deleted_at
       ) order by f.updated_at, f.id)

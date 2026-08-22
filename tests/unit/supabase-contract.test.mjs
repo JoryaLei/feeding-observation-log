@@ -49,3 +49,11 @@ test("food entry order maps the local sortOrder field to SQL position", () => {
   assert.equal(sql.match(/'sortOrder', e\.position/g)?.length, 2);
   assert.doesNotMatch(sql, /'position', e\.position/);
 });
+
+test("food and entry sync preserve tags and three-level feeding ease", () => {
+  assert.match(sql, /nutrition_tags text\[\] not null default '\{\}'/);
+  assert.match(sql, /feeding_ease text not null default '顺利'/);
+  assert.match(sql, /'nutritionTags', f\.nutrition_tags/);
+  assert.match(sql, /'feedingEase', e\.feeding_ease/);
+  assert.match(sql, /feeding_ease = coalesce\(v_entry ->> 'feedingEase'/);
+});
