@@ -99,6 +99,29 @@ test("conflict RPC responses preserve the remote snapshot", () => {
   assert.deepEqual(normalizeSyncResponse({ status: "conflict", remote: { id: "meal-1", version: 4 } }), { kind: "conflict", remote: { id: "meal-1", version: 4 } });
 });
 
+test("Magic Link keeps the GitHub Pages application path", async () => {
+  const db = await freshDb();
+  const authCalls = [];
+  const service = createSyncService({
+    db,
+    client: {
+      auth: {
+        signInWithOtp: async (options) => {
+          authCalls.push(options);
+          return { data: {}, error: null };
+        }
+      }
+    },
+    location: new URL("https://newgh.smartx.com/pages/zhuoya-lei/feeding-observation-log/?sync-check=4#page-settings")
+  });
+
+  await service.signInWithEmail("parent@example.com");
+
+  assert.deepEqual(authCalls[0].options, {
+    emailRedirectTo: "https://newgh.smartx.com/pages/zhuoya-lei/feeding-observation-log/"
+  });
+});
+
 test("syncNow sends queued operations in createdAt order and removes only applied operations", async () => {
   const db = await freshDb();
   await saveMealBundle(db, bundle("meal-later", "晚一些"));

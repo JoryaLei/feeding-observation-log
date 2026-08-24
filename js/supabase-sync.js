@@ -23,6 +23,13 @@ function configured(config) {
   return Boolean(String(config?.SUPABASE_URL ?? "").trim() && String(config?.SUPABASE_ANON_KEY ?? "").trim());
 }
 
+function magicLinkRedirectUrl(location) {
+  const url = new URL(location?.href ?? location?.origin ?? "");
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
 function remoteMealBundle(remote) {
   if (!remote?.id) return null;
   const { entries = [], milkFeed = null, ...meal } = remote;
@@ -40,6 +47,7 @@ export function createSyncService({
   onStateChange = () => {},
   onDataChange = () => {},
   runtimeConfig = globalThis.window?.FEEDING_RUNTIME_CONFIG ?? globalThis.FEEDING_RUNTIME_CONFIG ?? {},
+  location = globalThis.location,
   importClient = (url) => import(url),
   retryDelays = DEFAULT_RETRY_DELAYS
 } = {}) {
@@ -291,7 +299,7 @@ export function createSyncService({
     if (!activeClient) throw new Error("Cloud sync is not configured");
     const { data, error } = await activeClient.auth.signInWithOtp({
       email,
-      options: { emailRedirectTo: globalThis.location?.origin }
+      options: { emailRedirectTo: magicLinkRedirectUrl(location) }
     });
     if (error) throw error;
     emit("pending", { reason: "magic_link_sent" });
