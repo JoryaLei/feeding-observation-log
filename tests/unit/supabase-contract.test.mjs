@@ -12,7 +12,7 @@ const deleteEnd = sql.indexOf("revoke all on function public.apply_meal_sync", d
 const deleteSql = sql.slice(deleteStart, deleteEnd);
 
 test("milk quantities reject non-finite and invalid ranges", () => {
-  assert.match(sql, /check\s*\(\s*isfinite\(offered_ml\)\s*and\s*isfinite\(consumed_ml\)\s*and\s*offered_ml >= 0\s*and\s*consumed_ml >= 0\s*and\s*consumed_ml <= offered_ml\s*\)/s);
+  assert.match(sql, /check\s*\(\s*offered_ml not in \('Infinity'::numeric, '-Infinity'::numeric, 'NaN'::numeric\)\s*and\s*consumed_ml not in \('Infinity'::numeric, '-Infinity'::numeric, 'NaN'::numeric\)\s*and\s*offered_ml >= 0\s*and\s*consumed_ml >= 0\s*and\s*consumed_ml <= offered_ml\s*\)/s);
 });
 
 test("authenticated browser clients have read-only table grants", () => {

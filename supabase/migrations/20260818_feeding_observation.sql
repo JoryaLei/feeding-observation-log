@@ -91,8 +91,8 @@ create table public.milk_feeds (
 alter table public.milk_feeds
   add constraint milk_feeds_nonnegative
   check (
-    isfinite(offered_ml)
-    and isfinite(consumed_ml)
+    offered_ml not in ('Infinity'::numeric, '-Infinity'::numeric, 'NaN'::numeric)
+    and consumed_ml not in ('Infinity'::numeric, '-Infinity'::numeric, 'NaN'::numeric)
     and offered_ml >= 0
     and consumed_ml >= 0
     and consumed_ml <= offered_ml
