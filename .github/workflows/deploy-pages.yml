@@ -47,10 +47,16 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Archive Pages artifact
+        run: |
+          tar --dereference --directory _site -cvf "$RUNNER_TEMP/artifact.tar" .
+
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
-          path: _site
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
 
       - name: Deploy Pages
         id: deployment
