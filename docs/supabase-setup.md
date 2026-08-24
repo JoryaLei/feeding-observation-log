@@ -20,7 +20,18 @@ In Supabase Dashboard, open **Authentication > Sign In / Providers > Email** and
 - `http://127.0.0.1:4173`
 - the deployed production URL
 
-Set `runtime-config.js` values only in the deployed/private runtime copy. The browser uses the public anon key; it must never use a service-role key.
+## Deploy with GitHub Pages
+
+The repository deploys from `main` through `.github/workflows/deploy-pages.yml`. The workflow publishes only the static application files and generates `runtime-config.js` during deployment, so no Supabase values are committed.
+
+In the GitHub repository, first set **Settings > Pages > Build and deployment > Source** to **GitHub Actions**. Under **Settings > Secrets and variables > Actions**, configure:
+
+- repository variable `SUPABASE_URL`: the project URL, such as `https://<project-ref>.supabase.co`;
+- repository secret `SUPABASE_ANON_KEY`: the browser-public anon key from the Supabase project.
+
+Do not enter a `service_role` key in GitHub or `runtime-config.js`. The deployed runtime is intentionally empty until both values are configured, so it remains local-only rather than attempting unsafe cloud writes.
+
+After the first Pages deployment, copy its `https://<owner>.github.io/<repository>/` URL into Supabase **Authentication > URL Configuration > Redirect URLs**. Keep `http://127.0.0.1:4173` as the local development redirect URL.
 
 ## Verify the database contract
 
