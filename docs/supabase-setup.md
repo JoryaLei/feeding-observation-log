@@ -22,16 +22,9 @@ In Supabase Dashboard, open **Authentication > Sign In / Providers > Email** and
 
 ## Deploy with GitHub Pages
 
-The repository deploys from `main` through `.github/workflows/deploy-pages.yml`. The workflow publishes only the static application files and generates `runtime-config.js` during deployment, so no Supabase values are committed.
+This GitHub Enterprise Server deployment publishes the repository root from `main`. Configure **Settings > Pages > Build and deployment > Source** as **Deploy from a branch**, then select `main` and `/(root)`. Each push to `main` updates the static site automatically.
 
-In the GitHub repository, first set **Settings > Pages > Build and deployment > Source** to **GitHub Actions**. Under **Settings > Secrets and variables > Actions**, configure:
-
-- repository variable `SUPABASE_URL`: the project URL, such as `https://<project-ref>.supabase.co`;
-- repository secret `SUPABASE_ANON_KEY`: the browser-public anon key from the Supabase project.
-
-Do not enter a `service_role` key in GitHub or `runtime-config.js`. The deployed runtime is intentionally empty until both values are configured, so it remains local-only rather than attempting unsafe cloud writes.
-
-After the first Pages deployment, copy its `https://<owner>.github.io/<repository>/` URL into Supabase **Authentication > URL Configuration > Redirect URLs**. Keep `http://127.0.0.1:4173` as the local development redirect URL.
+`runtime-config.js` remains intentionally empty in the repository, so the hosted application stays local-only until a Supabase deployment configuration is provided. Do not commit a `service_role` key. After configuring Supabase, add the final Pages URL to **Authentication > URL Configuration > Redirect URLs**, alongside `http://127.0.0.1:4173`.
 
 ## Verify the database contract
 
