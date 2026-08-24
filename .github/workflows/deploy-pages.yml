@@ -32,13 +32,17 @@ jobs:
           mkdir -p _site
           cp index.html app.js styles.css _site/
           cp -R js _site/js
-          node --input-type=module -e '
-            import { writeFileSync } from "node:fs";
-            writeFileSync("_site/runtime-config.js", "window.FEEDING_RUNTIME_CONFIG = " + JSON.stringify({
-              SUPABASE_URL: process.env.SUPABASE_URL || "",
-              SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY || ""
-            }, null, 2) + ";\\n");
-          '
+          python3 - <<'PY'
+          import json
+          import os
+
+          config = {
+              "SUPABASE_URL": os.environ.get("SUPABASE_URL", ""),
+              "SUPABASE_ANON_KEY": os.environ.get("SUPABASE_ANON_KEY", ""),
+          }
+          with open("_site/runtime-config.js", "w", encoding="utf-8") as output:
+              output.write("window.FEEDING_RUNTIME_CONFIG = " + json.dumps(config, indent=2) + ";\\n")
+          PY
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
