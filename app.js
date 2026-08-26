@@ -1750,7 +1750,6 @@ function handleSyncStateChange(state) {
 
 async function initializeApp() {
   setCurrentDate();
-  setActivePage("today");
   db = await openObservationDb();
   syncService = createSyncService({
     db,
@@ -1760,6 +1759,7 @@ async function initializeApp() {
   });
   await renderTodayPage();
   await syncService.initialize();
+  setActivePage("today");
   await Promise.all([renderSyncStatus(), renderSettings()]);
   document.body.dataset.appReady = "true";
 }

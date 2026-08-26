@@ -97,6 +97,29 @@ test("runtime sync configuration loads before the application shell", async ({ p
   await expect(page.locator("#main")).toBeVisible();
 });
 
+test("auth callback hash remains intact until Supabase restores the session", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.FEEDING_SYNC_CLIENT = {
+      auth: {
+        getSession: async () => {
+          window.authCallbackHashSeenByClient = window.location.hash;
+          return { data: { session: null }, error: null };
+        },
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } })
+      },
+      rpc: async () => ({ data: { meals: [], entries: [], milkFeeds: [], foods: [] }, error: null })
+    };
+  });
+
+  await page.goto("/#access_token=test-access-token&refresh_token=test-refresh-token&token_type=bearer");
+
+  await expect.poll(() => page.evaluate(() => window.authCallbackHashSeenByClient)).toBe(
+    "#access_token=test-access-token&refresh_token=test-refresh-token&token_type=bearer"
+  );
+  await expect(page.locator("body")).toHaveAttribute("data-app-ready", "true");
+  await expect(page).toHaveURL(/#page-today$/);
+});
+
 test("empty shell replaces the legacy planner and starts on Today", async ({ page }) => {
   await page.goto("/");
 
